@@ -10,6 +10,7 @@ import {
   selectChatsError,
   selectStreamingState,
   setMessageFeedback,
+  attachSubagentTranscripts,
   updateChat,
   updateStreamingState,
 } from '../redux/slices/chats';
@@ -26,7 +27,7 @@ import { TaskProgressStepper } from '../components/TaskProgressStepper';
 import { TasksSidebar } from '../components/TasksSidebar';
 import { DebugPanel } from '../components/DebugPanel';
 import { ProcessedEvent } from '../components/ActivityTimeline';
-import { getActiveRun, getThreadStateAndInterrupt, getThreadStatus, waitUntilPaused } from '../services/agent-rest';
+import { getSubagentTranscripts, getThreadStateAndInterrupt } from '../services/agent-rest';
 import { isClientCreatedChat } from '../services/newChatTracker';
 import { getThreadFeedback } from '../services/feedback-api';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -42,6 +43,7 @@ import {
   type McpModelContextUpdate,
 } from '../contexts/ChatActionsContext';
 import { formatMcpModelContext } from '../types/mcp-apps';
+import { withLocalTranscripts } from '../lib/with-local-transcripts';
 
 export function ChatPage({ threadId }: { threadId: string }) {
   const dispatch = useAppDispatch();
@@ -116,6 +118,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
     if (hydratedThreadRef.current === chatId && !needsServerRefresh) return;
 
     let cancelled = false;
+    const localMessages = currentChat?.messages ?? [];
     const manager = getStreamingManager(chatId);
     const generation = manager.getResumeGeneration();
     setHydrating(true);
@@ -126,7 +129,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
     );
 
     Promise.all([threadPromise, feedbackPromise])
-      .then(([{ messages: msgs, interrupt: pendingInterrupt, interrupts }, feedbackMap]) => {
+      .then(async ([{ messages: msgs, interrupt: pendingInterrupt, interrupts }, feedbackMap]) => {
         if (cancelled) return;
         if (!manager.canApplyRefresh(generation)) {
           setHydrating(false);
@@ -134,10 +137,11 @@ export function ChatPage({ threadId }: { threadId: string }) {
         }
         hydratedThreadRef.current = chatId;
         if (msgs.length > 0) {
+          const kept = withLocalTranscripts(localMessages, msgs);
           dispatch(updateChat({
             id: chatId,
             updates: {
-              messages: msgs,
+              messages: kept,
               title: (() => {
                 const first = msgs.find(m => m.type === 'human');
                 const content = first ? String(first.content) : '';
@@ -145,7 +149,11 @@ export function ChatPage({ threadId }: { threadId: string }) {
               })(),
             },
           }));
-          thread.setMessages(msgs.map(m => JSON.parse(JSON.stringify(m))));
+          thread.setMessages(kept.map(m => JSON.parse(JSON.stringify(m))));
+          const saved = await getSubagentTranscripts(chatId);
+          if (!cancelled && saved.length > 0) {
+            dispatch(attachSubagentTranscripts({ chatId, transcripts: saved }));
+          }
           if (needsServerRefresh) {
             dispatch(updateStreamingState({
               chatId,
@@ -172,6 +180,11 @@ export function ChatPage({ threadId }: { threadId: string }) {
     return () => { cancelled = true; setHydrating(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, feedbackUserId, needsServerRefresh, thread.isLoading, thread.isResuming]);
+
+  useEffect(() => {
+    if (!chatId || hydrating || isClientCreatedChat(chatId)) return;
+    void thread.attachLiveRun();
+  }, [chatId, hydrating, thread.attachLiveRun]);
 
   useEffect(() => {
     if (!chatId || isClientCreatedChat(chatId)) return;
@@ -429,6 +442,8 @@ export function ChatPage({ threadId }: { threadId: string }) {
 
   const autoApproveAllTools = useAppSelector(selectAutoApproveAllTools);
   const autoApprovalAttempts = useRef(new Set<string>());
+  const autoApprovalInFlight = useRef(new Set<string>());
+  const autoApprovalTries = useRef(new Map<string, number>());
   const liveThread = useRef(thread);
   liveThread.current = thread;
 
@@ -436,47 +451,61 @@ export function ChatPage({ threadId }: { threadId: string }) {
     const interrupt = thread.pendingInterrupt;
     if (!threadId || !interrupt?.id || thread.isResuming) return;
     if (typeof interrupt.value !== 'object' || !interrupt.value.action_requests?.length) return;
-    const key = `${threadId}:${interrupt.id}`;
-    if (autoApprovalAttempts.current.has(key)) return;
     const approval = interrupt.value;
     const interruptId = interrupt.id;
     let cancelled = false;
     void (async () => {
-      const chosen = autoApproveAllTools
-        ? { allAutoApproved: true, decisions: approval.action_requests.map(() => ({ type: 'approve' as const })) }
-        : liveThread.current.checkAndAutoApprove(approval);
-      if (!chosen.allAutoApproved) return;
-      let paused = false;
-      for (let look = 0; look < 3 && !paused && !cancelled; look++) {
-        if (autoApprovalAttempts.current.has(key)) return;
-        paused = await waitUntilPaused(
-          () => getThreadStatus(threadId),
-          () => cancelled,
-          async () => {
-            const run = await getActiveRun(threadId);
-            return run === undefined ? null : run !== null;
-          },
-        );
-      }
-      if (!paused || cancelled || autoApprovalAttempts.current.has(key)) return;
-      const latest = autoApproveAllTools
-        ? chosen
-        : liveThread.current.checkAndAutoApprove(approval);
-      if (!latest.allAutoApproved || cancelled) return;
-      const manager = getStreamingManager(threadId);
-      const stopLiveReply = () => {
-        const status = manager.getStatus();
-        if (status === 'connecting' || status === 'streaming') manager.cancel();
-      };
-      autoApprovalAttempts.current.add(key);
-      stopLiveReply();
-      liveThread.current.resumeWithDecisions(latest.decisions, interruptId).catch((err: unknown) => {
+      const fail = (err: unknown) => {
         console.error('Auto-approve resume failed:', err);
-      });
+      };
+      const send = async (
+        decisions: Array<{ type: 'approve' | 'reject'; message?: string }>,
+        id: string,
+      ) => {
+        const itemKey = `${threadId}:${id}`;
+        if (autoApprovalAttempts.current.has(itemKey) || autoApprovalInFlight.current.has(itemKey)) return;
+        autoApprovalInFlight.current.add(itemKey);
+        try {
+          while ((autoApprovalTries.current.get(itemKey) ?? 0) < 3) {
+            const attempt = autoApprovalTries.current.get(itemKey) ?? 0;
+            if (cancelled && attempt > 0) return;
+            autoApprovalTries.current.set(itemKey, attempt + 1);
+            try {
+              await liveThread.current.resumeWithDecisions(decisions, id);
+              autoApprovalAttempts.current.add(itemKey);
+              return;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : '';
+              const giveUp = !message.includes('not in interrupted state') || attempt + 1 >= 3;
+              if (giveUp) {
+                autoApprovalAttempts.current.add(itemKey);
+                fail(err);
+                return;
+              }
+              if (cancelled) return;
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+          }
+        } finally {
+          autoApprovalInFlight.current.delete(itemKey);
+        }
+      };
+      if (autoApproveAllTools) {
+        const pauses = thread.pendingInterrupts.length ? thread.pendingInterrupts : [interrupt];
+        for (const item of pauses) {
+          if (cancelled || !item.id || typeof item.value !== 'object' || !item.value.action_requests?.length) continue;
+          const decisions = item.value.action_requests.map(() => ({ type: 'approve' as const }));
+          await send(decisions, item.id);
+        }
+        return;
+      }
+      const { allAutoApproved, decisions } = liveThread.current.checkAndAutoApprove(approval);
+      if (!allAutoApproved || cancelled) return;
+      await send(decisions, interruptId);
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread.pendingInterrupt, thread.isResuming, thread.isLoading, autoApproveAllTools, threadId]);
+  }, [thread.pendingInterrupt, thread.isResuming, autoApproveAllTools, threadId]);
 
   // Refresh approvals after recovery; decisions are never replayed automatically.
   useEffect(() => {
@@ -498,8 +527,9 @@ export function ChatPage({ threadId }: { threadId: string }) {
             if (!manager.canApplyRefresh(generation)) return;
 
             if (interrupt) {
-              dispatch(updateChat({ id: threadId, updates: { messages: msgs } }));
-              thread.setMessages(msgs.map((m) => JSON.parse(JSON.stringify(m)) as Message));
+              const kept = withLocalTranscripts(liveThread.current.messages, msgs);
+              dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
+              thread.setMessages(kept.map((m) => JSON.parse(JSON.stringify(m)) as Message));
 
               dispatch(updateStreamingState({
                 chatId: threadId,
@@ -515,8 +545,9 @@ export function ChatPage({ threadId }: { threadId: string }) {
 
             if (msgs.length > lastUpdateCount) {
               lastUpdateCount = msgs.length;
-              dispatch(updateChat({ id: threadId, updates: { messages: msgs } }));
-              thread.setMessages(msgs.map((m) => JSON.parse(JSON.stringify(m)) as Message));
+              const kept = withLocalTranscripts(liveThread.current.messages, msgs);
+              dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
+              thread.setMessages(kept.map((m) => JSON.parse(JSON.stringify(m)) as Message));
               dispatch(updateStreamingState({
                 chatId: threadId,
                 state: { error: null, isLoading: false, isConnected: false, pendingInterrupt: null },

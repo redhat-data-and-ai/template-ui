@@ -13,6 +13,9 @@ import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import type { AppDispatch } from '@/redux/store';
 import {
   appendMessageToChat,
+  appendSubagentTranscript,
+  attachSubagentTranscripts,
+  mergeSubagentToolResult,
   removeLastMessageFromChat,
   mergeToolResult,
   resolveAllPendingToolCalls,
@@ -24,7 +27,8 @@ import {
   type StreamingState,
 } from '@/redux/slices/chats';
 import { chatStorage } from '@/services/chatStorage';
-import { getThreadState, getThreadStateAndInterrupt } from '@/services/agent-rest';
+import { getActiveRun, getSubagentTranscripts, getThreadState, getThreadStateAndInterrupt, getThreadStatus } from '@/services/agent-rest';
+import { withLocalTranscripts } from '@/lib/with-local-transcripts';
 import { buildAppPath } from '@/lib/app-paths';
 import { addToast } from '@/redux/slices/toasts';
 import { assignThreadToProjectThunk } from '@/redux/slices/projects';
@@ -37,6 +41,54 @@ import { messageWithSubagentMentions, resolveRequestedSubagents } from '@/compon
 
 type TokenPart = 'thinking' | 'text';
 
+function dispatchSubagentMessage(
+  dispatch: AppDispatch,
+  threadId: string,
+  message: Message,
+  parentToolCallId: string,
+  replace = false,
+): void {
+  if (message.type === 'tool') {
+    const toolMessage = message as Message & {
+      tool_call_id?: string;
+      status?: string;
+      mcpApp?: Record<string, unknown>;
+      artifact?: unknown;
+    };
+    dispatch(mergeSubagentToolResult({
+      chatId: threadId,
+      parentToolCallId,
+      toolCallId: toolMessage.tool_call_id ?? '',
+      content: toolMessage.content,
+      status: toolMessage.status,
+      mcpApp: toolMessage.mcpApp,
+      artifact: toolMessage.artifact,
+    }));
+    return;
+  }
+  const toolCalls = message.type === 'ai' && Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  if (toolCalls.length > 0) {
+    dispatch(appendSubagentTranscript({
+      chatId: threadId,
+      toolCallId: parentToolCallId,
+      messageId: message.id,
+      toolCalls,
+      replace,
+    }));
+    return;
+  }
+  if (typeof message.content === 'string' && message.content) {
+    dispatch(appendSubagentTranscript({
+      chatId: threadId,
+      toolCallId: parentToolCallId,
+      messageId: message.id,
+      content: message.content,
+      part: 'text',
+      replace,
+    }));
+  }
+}
+
 function dispatchStreamToken(
   dispatch: AppDispatch,
   threadId: string,
@@ -44,8 +96,19 @@ function dispatchStreamToken(
   messageId: string | undefined,
   part: TokenPart | undefined,
   isStreamingTokensRef: { current: boolean },
+  subagentToolCallId?: string,
   replace?: boolean,
 ): void {
+  if (subagentToolCallId) {
+    dispatch(appendSubagentTranscript({
+      chatId: threadId,
+      toolCallId: subagentToolCallId,
+      messageId,
+      content,
+      part: part === 'thinking' ? 'thinking' : 'text',
+    }));
+    return;
+  }
   const isThinking = part === 'thinking';
   dispatch(updateStreamingState({ chatId: threadId, state: { isThinking } }));
   if (!isStreamingTokensRef.current) {
@@ -305,6 +368,30 @@ function nextStreamingPartialForStatus(status: StreamStatus): Partial<StreamingS
     case 'error':
       return { isThinking: false };
   }
+}
+
+const OPEN_REPLY_WAIT_MS = 5_000;
+const INTERRUPT_WAIT_MS = 15_000;
+
+/** Give a reply that is already finishing a moment to close before an approval starts. */
+async function waitForOpenReply(manager: StreamingManager): Promise<void> {
+  const deadline = Date.now() + OPEN_REPLY_WAIT_MS;
+  while (
+    (manager.getStatus() === 'connecting' || manager.getStatus() === 'streaming')
+    && Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** True once the agent is paused. A missing status is tried again until the deadline. */
+async function waitUntilInterrupted(threadId: string): Promise<boolean> {
+  const deadline = Date.now() + INTERRUPT_WAIT_MS;
+  while (Date.now() < deadline) {
+    if (await getThreadStatus(threadId) === 'interrupted') return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
 }
 
 export function useStreamingAPI(threadId: string) {
@@ -577,14 +664,14 @@ export function useStreamingAPI(threadId: string) {
           streamEndedWithInterruptRef.current = false;
 
           const callbacks: StreamCallback = {
-            onToken(content, messageId, part, replace) {
+            onToken(content, messageId, part, subagentToolCallId, replace) {
               lastTokenTimeRef.current = Date.now();
               lastSuccessfulConnectionRef.current = Date.now();
               setIsStreamStale(false);
               if (streamClockRef.current.firstTokenTime == null) {
                 streamClockRef.current.firstTokenTime = Date.now();
               }
-              dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, replace);
+              dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, subagentToolCallId, replace);
             },
             onDraftDiscard() {
               if (isStreamingTokensRef.current) {
@@ -592,7 +679,11 @@ export function useStreamingAPI(threadId: string) {
                 isStreamingTokensRef.current = false;
               }
             },
-            onMessage(m) {
+            onMessage(m, subagentToolCallId) {
+              if (subagentToolCallId) {
+                dispatchSubagentMessage(dispatch, threadId, m, subagentToolCallId);
+                return;
+              }
               dispatch(updateStreamingState({ chatId: threadId, state: { isThinking: false } }));
               isStreamingTokensRef.current = false;
               if (m.type === 'human') {
@@ -687,8 +778,9 @@ export function useStreamingAPI(threadId: string) {
                       const intervalId = recoveryIntervalRef.current;
                       recoveryIntervalRef.current = null;
                       if (intervalId) clearInterval(intervalId);
-                      messagesRef.current = serverMsgs;
-                      dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
+                      const kept = withLocalTranscripts(messagesRef.current, serverMsgs);
+                      messagesRef.current = kept;
+                      dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
 
                       dispatch(updateStreamingState({
                         chatId: threadId,
@@ -700,8 +792,9 @@ export function useStreamingAPI(threadId: string) {
                       }));
                       setWasInterrupted(false);
                     } else if (serverMsgs.length > initialMessageCount && serverMsgs.length > messagesRef.current.length) {
-                      messagesRef.current = serverMsgs;
-                      dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
+                      const kept = withLocalTranscripts(messagesRef.current, serverMsgs);
+                      messagesRef.current = kept;
+                      dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
                       dispatch(resolveAllPendingToolCalls({ chatId: threadId }));
                       const last = serverMsgs[serverMsgs.length - 1];
                       const isFinalResponse = last?.type === 'ai' && last.content &&
@@ -885,8 +978,9 @@ export function useStreamingAPI(threadId: string) {
                     if (interrupt) {
                       recoveryIntervalRef.current = null;
                       clearInterval(myInterval);
-                      messagesRef.current = serverMsgs;
-                      dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
+                      const kept = withLocalTranscripts(messagesRef.current, serverMsgs);
+                      messagesRef.current = kept;
+                      dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
                       dispatch(updateStreamingState({
                         chatId: threadId,
                         state: {
@@ -900,8 +994,9 @@ export function useStreamingAPI(threadId: string) {
                       recoveryIntervalRef.current = null;
                       clearInterval(myInterval);
                       managerRef.current?.cancel();
-                      messagesRef.current = serverMsgs;
-                      dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
+                      const kept = withLocalTranscripts(messagesRef.current, serverMsgs);
+                      messagesRef.current = kept;
+                      dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
                       dispatch(resolveAllPendingToolCalls({ chatId: threadId }));
                       dispatch(updateStreamingState({
                         chatId: threadId,
@@ -1001,11 +1096,13 @@ export function useStreamingAPI(threadId: string) {
           if (err && !userCancelledRef.current && isRecoverableStreamError(err)) {
             _startRecoveryPolling(threadIdRef.current, dispatch, (msgs) => {
               if (msgs.length > 0) {
+                const kept = withLocalTranscripts(messagesRef.current, msgs);
+                messagesRef.current = kept;
                 dispatch(updateChat({
                   id: threadIdRef.current,
-                  updates: { messages: msgs },
+                  updates: { messages: kept },
                 }));
-                setMessages(msgs.map(m => JSON.parse(JSON.stringify(m))));
+                setMessages(kept.map(m => JSON.parse(JSON.stringify(m))));
                 dispatch(updateStreamingState({
                   chatId: threadIdRef.current,
                   state: { isLoading: false, isThinking: false, error: null },
@@ -1078,8 +1175,9 @@ export function useStreamingAPI(threadId: string) {
               recoveryIntervalRef.current = null;
               if (id) clearInterval(id);
               managerRef.current?.cancel();
-              messagesRef.current = serverMsgs;
-              dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
+              const kept = withLocalTranscripts(messagesRef.current, serverMsgs);
+              messagesRef.current = kept;
+              dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
               dispatch(resolveAllPendingToolCalls({ chatId: threadId }));
               dispatch(updateStreamingState({ chatId: threadId, state: { error: null, isLoading: false, isConnected: false, isThinking: false } }));
               setWasInterrupted(false);
@@ -1144,6 +1242,18 @@ export function useStreamingAPI(threadId: string) {
         throw new Error('Provide one decision for each requested action.');
       }
       manager.beginResume();
+      try {
+        await waitForOpenReply(manager);
+        if (manager.getStatus() === 'connecting' || manager.getStatus() === 'streaming') {
+          manager.cancel();
+        }
+        if (!(await waitUntilInterrupted(threadId))) {
+          throw new Error('Cannot resume: thread is not in interrupted state');
+        }
+      } catch (error) {
+        manager.endResume(false);
+        throw error;
+      }
       const remaining = new Map(pending.filter(item => item.id !== interruptId).map(item => [item.id, item]));
       const answered = [...remaining.values()];
       pendingInterruptsRef.current = answered;
@@ -1162,9 +1272,9 @@ export function useStreamingAPI(threadId: string) {
       let needsRefresh = false;
       try {
         const callbacks: StreamCallback = {
-          onToken(content, messageId, part, replace) {
+          onToken(content, messageId, part, subagentToolCallId, replace) {
             lastTokenTimeRef.current = Date.now();
-            dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, replace);
+            dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, subagentToolCallId, replace);
           },
           onDraftDiscard() {
             if (isStreamingTokensRef.current) {
@@ -1172,7 +1282,11 @@ export function useStreamingAPI(threadId: string) {
               isStreamingTokensRef.current = false;
             }
           },
-          onMessage(m) {
+          onMessage(m, subagentToolCallId) {
+            if (subagentToolCallId) {
+              dispatchSubagentMessage(dispatch, threadId, m, subagentToolCallId);
+              return;
+            }
             dispatch(updateStreamingState({ chatId: threadId, state: { isThinking: false } }));
             isStreamingTokensRef.current = false;
             if (m.type === 'human') return;
@@ -1250,7 +1364,10 @@ export function useStreamingAPI(threadId: string) {
           const state = await getThreadStateAndInterrupt(threadId);
           const refreshed = (state.interrupts ?? (state.interrupt ? [state.interrupt] : [])).map(enrichInterrupt);
           pendingInterruptsRef.current = refreshed;
-          dispatch(updateChat({ id: threadId, updates: { messages: state.messages } }));
+          dispatch(updateChat({
+            id: threadId,
+            updates: { messages: withLocalTranscripts(messagesRef.current, state.messages) },
+          }));
           dispatch(updateStreamingState({ chatId: threadId, state: { pendingInterrupts: refreshed } }));
           needsRefresh = false;
         } catch {
@@ -1292,9 +1409,85 @@ export function useStreamingAPI(threadId: string) {
     const pending = (state.interrupts ?? (state.interrupt ? [state.interrupt] : [])).map(enrichInterrupt);
     pendingInterruptsRef.current = pending;
     manager.approvalsRefreshed();
-    dispatch(updateChat({ id: threadId, updates: { messages: state.messages } }));
+    const kept = withLocalTranscripts(messages, state.messages);
+    dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
     dispatch(updateStreamingState({ chatId: threadId, state: { pendingInterrupts: pending, error: null } }));
+    const saved = await getSubagentTranscripts(threadId);
+    if (manager !== managerRef.current || !manager.canApplyRefresh(generation)) return;
+    if (saved.length > 0) {
+      dispatch(attachSubagentTranscripts({ chatId: threadId, transcripts: saved }));
+    }
+  }, [dispatch, messages, threadId]);
+
+  const connectedRef = useRef(false);
+  connectedRef.current = streamingState.isConnected;
+  const attachStartedRef = useRef(false);
+  const attachRetriedRef = useRef(false);
+  const attachForceRef = useRef(false);
+  const attachLiveRunRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    attachStartedRef.current = false;
+    attachRetriedRef.current = false;
+  }, [threadId]);
+
+  const attachLiveRun = useCallback(async () => {
+    const forced = attachForceRef.current;
+    attachForceRef.current = false;
+    if (!threadId || attachStartedRef.current) return;
+    if (connectedRef.current && !forced) return;
+    const run = await getActiveRun(threadId);
+    if (!run || attachStartedRef.current) return;
+    if (connectedRef.current && !forced) return;
+    attachStartedRef.current = true;
+    const manager = managerRef.current;
+    if (!manager) {
+      attachStartedRef.current = false;
+      return;
+    }
+    dispatch(updateStreamingState({
+      chatId: threadId,
+      state: { isLoading: true, isConnected: true, error: null, currentRunId: run.run_id },
+    }));
+    await manager.attach(threadId, run.run_id, {
+      onToken(content, messageId, part, subagentToolCallId) {
+        if (!subagentToolCallId) return;
+        dispatch(appendSubagentTranscript({
+          chatId: threadId,
+          toolCallId: subagentToolCallId,
+          messageId,
+          content,
+          part: part === 'thinking' ? 'thinking' : 'text',
+        }));
+      },
+      onMessage(message, subagentToolCallId) {
+        if (!subagentToolCallId) return;
+        dispatchSubagentMessage(dispatch, threadId, message, subagentToolCallId, false);
+      },
+      onInterrupt() {
+        // A replayed run can repeat an old pause. A real pause comes from thread state.
+      },
+      onError() {
+        dispatch(updateStreamingState({
+          chatId: threadId,
+          state: { isLoading: false, isConnected: false },
+        }));
+        if (!attachRetriedRef.current) {
+          attachRetriedRef.current = true;
+          attachStartedRef.current = false;
+          attachForceRef.current = true;
+          void attachLiveRunRef.current();
+        }
+      },
+      onStatusChange() {},
+      onDone() {
+        dispatch(updateStreamingState({
+          chatId: threadId,
+          state: { isLoading: false, isConnected: false },
+        }));
+      },
+    });
   }, [dispatch, threadId]);
+  attachLiveRunRef.current = attachLiveRun;
 
   const stop = useCallback(() => {
     userCancelledRef.current = true;
@@ -1339,6 +1532,7 @@ export function useStreamingAPI(threadId: string) {
     checkAndAutoApprove,
     resumeInterrupt,
     stop,
+    attachLiveRun,
     setMessages,
     retryCount,
     isStreamStale,

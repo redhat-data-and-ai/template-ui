@@ -915,4 +915,36 @@ describe('interrupt identity transport', () => {
     expect(JSON.parse(runCall[1].body).command).toEqual({resume});
     await server.close();
   });
+
+  it('gives a resume the long stream time limit and keeps a short limit for a new message', async () => {
+    const timeouts: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      return new AbortController().signal;
+    });
+    try {
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const resumeServer = await buildTestServer();
+      await resumeServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { resume: true, message: { ['a'.repeat(32)]: { decisions: [{ type: 'approve' }] } }, thread_id: 'keyed-resume' },
+      });
+      expect(timeouts[0]).toBeGreaterThanOrEqual(300_000);
+      expect(timeouts).toContain(1_800_000);
+      await resumeServer.close();
+
+      timeouts.length = 0;
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const messageServer = await buildTestServer();
+      await messageServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { message: 'hello', thread_id: 'th1', user_id: 'u1' },
+      });
+      expect(timeouts[0]).toBe(30_000);
+      expect(timeouts).toContain(1_800_000);
+      await messageServer.close();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
 });
