@@ -112,7 +112,7 @@ export default function App() {
               <Route path="/chat/:threadId" element={<ChatRoutePage />} />
               <Route path="/project/:projectId" element={<ProjectChatPage />} />
               <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/workflows" element={<WorkflowsPage />} />
+              <Route path="/workflows" element={isPrivilegedUser() ? <WorkflowsPage /> : <Navigate to="/" replace />} />
               <Route
                 path="/eval/dataset"
                 element={isPrivilegedUser() ? <EvalDatasetPage /> : <Navigate to="/" replace />}
