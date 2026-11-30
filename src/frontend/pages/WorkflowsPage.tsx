@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import {
   listWorkflows,
   getWorkflow,
+  getWorkflowQuota,
   createWorkflow,
   updateWorkflow,
   triggerWorkflow,
@@ -18,6 +19,7 @@ import {
   listWorkflowRuns,
   type WorkflowSummary,
   type WorkflowRun,
+  type WorkflowQuota,
   type NotificationConfig,
 } from '../services/workflows-api';
 
@@ -329,6 +331,7 @@ export function WorkflowsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [quota, setQuota] = useState<WorkflowQuota | null>(null);
 
   const latestRequest = useRef(0);
   const refresh = useCallback(async () => {
@@ -336,9 +339,10 @@ export function WorkflowsPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await listWorkflows();
+      const [result, q] = await Promise.all([listWorkflows(), getWorkflowQuota()]);
       if (requestId === latestRequest.current) {
         setWorkflows(result);
+        setQuota(q);
       }
     } catch (err) {
       if (requestId === latestRequest.current) {
@@ -353,6 +357,8 @@ export function WorkflowsPage() {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  const atLimit = quota !== null && !quota.can_create;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -371,9 +377,24 @@ export function WorkflowsPage() {
             <Button variant="plain" size="sm" onClick={refresh} aria-label="Refresh" className="!p-1.5">
               <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} aria-hidden="true" />
             </Button>
+            {quota && quota.limit > 0 && (
+              <span className={cn(
+                'text-xs px-2 py-1 rounded',
+                atLimit ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground',
+              )}>
+                {quota.used}/{quota.limit} workflows
+              </span>
+            )}
             <button
-              onClick={() => setShowCreate(true)}
-              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors flex items-center gap-1.5 cursor-pointer"
+              onClick={() => !atLimit && setShowCreate(true)}
+              disabled={atLimit}
+              title={atLimit ? `Workflow limit reached (${quota?.used}/${quota?.limit}). Delete an existing workflow to create a new one.` : 'Create a new workflow'}
+              className={cn(
+                'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5',
+                atLimit
+                  ? 'bg-muted text-muted-foreground cursor-not-allowed opacity-50'
+                  : 'bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer',
+              )}
             >
               <Plus className="w-3.5 h-3.5" />
               Create
@@ -388,6 +409,13 @@ export function WorkflowsPage() {
             <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">{error}</div>
           )}
 
+          {atLimit && (
+            <div className="mb-4 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-yellow-300 text-sm flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              Workflow limit reached ({quota.used}/{quota.limit}). Delete an existing workflow to create a new one.
+            </div>
+          )}
+
           {!loading && workflows.length === 0 && !error && (
             <div className="flex flex-col items-center justify-center py-20 text-center">
               <div className="w-14 h-14 rounded-full bg-muted/50 flex items-center justify-center mb-4">
@@ -398,8 +426,14 @@ export function WorkflowsPage() {
                 Create a workflow to schedule your agent, or ask in chat: &quot;Create a weekly report workflow&quot;.
               </p>
               <button
-                onClick={() => setShowCreate(true)}
-                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors flex items-center gap-2 cursor-pointer"
+                onClick={() => !atLimit && setShowCreate(true)}
+                disabled={atLimit}
+                className={cn(
+                  'px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2',
+                  atLimit
+                    ? 'bg-muted text-muted-foreground cursor-not-allowed opacity-50'
+                    : 'bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer',
+                )}
               >
                 <Plus className="w-4 h-4" /> Create your first workflow
               </button>
