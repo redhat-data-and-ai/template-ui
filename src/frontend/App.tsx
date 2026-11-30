@@ -7,6 +7,7 @@ import { HomePage } from './pages/HomePage';
 import { ChatRoutePage } from './pages/ChatPage';
 import { ConsentPage } from './pages/ConsentPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
 import { ProjectChatPage } from './pages/ProjectChatPage';
 import { EvalDatasetPage } from './pages/EvalDatasetPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -111,6 +112,7 @@ export default function App() {
               <Route path="/chat/:threadId" element={<ChatRoutePage />} />
               <Route path="/project/:projectId" element={<ProjectChatPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/workflows" element={<WorkflowsPage />} />
               <Route
                 path="/eval/dataset"
                 element={isPrivilegedUser() ? <EvalDatasetPage /> : <Navigate to="/" replace />}
