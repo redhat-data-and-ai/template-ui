@@ -40,7 +40,7 @@ export type StreamMetadataPayload = {
 };
 
 export type StreamCallback = {
-  onToken: (content: string, messageId?: string, part?: 'thinking' | 'text') => void;
+  onToken: (content: string, messageId?: string, part?: 'thinking' | 'text', replace?: boolean) => void;
   onDraftDiscard?: () => void;
   onMessage: (message: Message) => void;
   onInterrupt: (interrupt: InterruptPayload) => void;
@@ -129,7 +129,11 @@ export class StreamingManager {
 
           if (event.data.type === 'token') {
             if (event.data.part) {
-              callbacks.onToken(event.data.content, event.data.message_id, event.data.part);
+              if (event.data.replace) {
+                callbacks.onToken(event.data.content, event.data.message_id, event.data.part, true);
+              } else {
+                callbacks.onToken(event.data.content, event.data.message_id, event.data.part);
+              }
             } else {
               callbacks.onToken(event.data.content, event.data.message_id);
             }

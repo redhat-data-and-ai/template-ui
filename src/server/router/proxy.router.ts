@@ -669,21 +669,23 @@ async function proxyRoutes(fastify: FastifyInstance) {
                     nextThinking = splitMessageParts(partialMsg).thinking;
                   }
                 }
-                if (nextThinking.startsWith(prevThinking) && nextThinking.length > prevThinking.length) {
-                  const thinkingDelta = nextThinking.slice(prevThinking.length);
+                const thoughtContinued = nextThinking.startsWith(prevThinking);
+                const thoughtReplaced = !thoughtContinued && nextThinking.length > 0;
+                if ((thoughtContinued && nextThinking.length > prevThinking.length) || thoughtReplaced) {
                   const thinkingPayload: Record<string, unknown> = {
                     type: 'token',
-                    content: thinkingDelta,
+                    content: thoughtReplaced ? nextThinking : nextThinking.slice(prevThinking.length),
                     chunk_id: chunkId,
                     part: 'thinking',
                   };
+                  if (thoughtReplaced) thinkingPayload.replace = true;
                   if (currentStreamingMsgId) {
                     thinkingPayload.message_id = currentStreamingMsgId;
                   }
                   reply.raw.write(`data: ${JSON.stringify(thinkingPayload)}\n\n`);
                   chunkId++;
                 }
-                if (nextThinking.startsWith(prevThinking)) {
+                if (thoughtContinued || thoughtReplaced) {
                   prevThinking = nextThinking;
                 }
 

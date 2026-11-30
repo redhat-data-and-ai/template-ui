@@ -27,6 +27,14 @@ describe('SSEProcessor', () => {
     });
   });
 
+  it('keeps a replace flag on a thinking token', () => {
+    const events = proc.feed(makeData({ type: 'token', content: 'goodbye', chunk_id: 2, part: 'thinking', replace: true }));
+    expect(events[0]).toMatchObject({
+      kind: 'chunk',
+      data: { type: 'token', content: 'goodbye', part: 'thinking', replace: true },
+    });
+  });
+
   // ── Interrupt chunk (HITLInterruptValue object) ──────────────────────────
   it('parses an interrupt chunk with object value', () => {
     const value = {

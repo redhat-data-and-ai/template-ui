@@ -284,7 +284,7 @@ export async function getActiveRun(threadId: string): Promise<{ run_id: string }
   }
 }
 
-/** The approval can show up before the thread is saved as paused. Look for about 15 seconds. */
+/** The approval can show up before the thread is saved as paused. Each miss waits longer, up to 4 seconds. */
 export async function waitUntilPaused(
   readStatus: () => Promise<string | null>,
   shouldStop: () => boolean = () => false,
@@ -295,7 +295,10 @@ export async function waitUntilPaused(
     const status = await readStatus();
     const active = await hasActiveRun();
     if ((status === 'interrupted' || status === 'error') && active === false) return true;
-    if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 500));
+    if (attempt < 29) {
+      const delay = Math.min(500 * 2 ** attempt, 4000);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
   }
   return false;
 }

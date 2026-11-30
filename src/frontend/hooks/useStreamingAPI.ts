@@ -43,6 +43,7 @@ function dispatchStreamToken(
   messageId: string | undefined,
   part: TokenPart | undefined,
   isStreamingTokensRef: { current: boolean },
+  replace?: boolean,
 ): void {
   const isThinking = part === 'thinking';
   dispatch(updateStreamingState({ chatId: threadId, state: { isThinking } }));
@@ -62,6 +63,7 @@ function dispatchStreamToken(
     chatId: threadId,
     content,
     part: isThinking ? 'thinking' : 'text',
+    replace: isThinking ? replace : undefined,
   }));
 }
 
@@ -569,14 +571,14 @@ export function useStreamingAPI(threadId: string) {
           streamEndedWithInterruptRef.current = false;
 
           const callbacks: StreamCallback = {
-            onToken(content, messageId, part) {
+            onToken(content, messageId, part, replace) {
               lastTokenTimeRef.current = Date.now();
               lastSuccessfulConnectionRef.current = Date.now();
               setIsStreamStale(false);
               if (streamClockRef.current.firstTokenTime == null) {
                 streamClockRef.current.firstTokenTime = Date.now();
               }
-              dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef);
+              dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, replace);
             },
             onDraftDiscard() {
               if (isStreamingTokensRef.current) {
@@ -1146,9 +1148,9 @@ export function useStreamingAPI(threadId: string) {
       let needsRefresh = false;
       try {
         const callbacks: StreamCallback = {
-          onToken(content, messageId, part) {
+          onToken(content, messageId, part, replace) {
             lastTokenTimeRef.current = Date.now();
-            dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef);
+            dispatchStreamToken(dispatch, threadId, content, messageId, part, isStreamingTokensRef, replace);
           },
           onDraftDiscard() {
             if (isStreamingTokensRef.current) {

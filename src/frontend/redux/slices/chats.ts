@@ -135,8 +135,8 @@ const chatsSlice = createSlice({
         chat.messages.push(deepClone(message));
       }
     },
-    updateLastMessageInChat(state, action: PayloadAction<{ chatId: string; content: string; part?: 'thinking' | 'text' }>) {
-      const { chatId, content, part } = action.payload;
+    updateLastMessageInChat(state, action: PayloadAction<{ chatId: string; content: string; part?: 'thinking' | 'text'; replace?: boolean }>) {
+      const { chatId, content, part, replace } = action.payload;
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat || chat.messages.length === 0) {
         return;
@@ -144,7 +144,7 @@ const chatsSlice = createSlice({
       const last = chat.messages.at(-1) as Message & { content?: unknown; thinking?: string };
       if (part === 'thinking') {
         const prevThinking = typeof last.thinking === 'string' ? last.thinking : '';
-        last.thinking = prevThinking + content;
+        last.thinking = replace ? content : prevThinking + content;
         return;
       }
       let prev = '';

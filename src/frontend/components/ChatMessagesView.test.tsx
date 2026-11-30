@@ -56,6 +56,24 @@ function makeBaseProps(overrides: Record<string, unknown> = {}) {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+describe('ChatMessagesView — thoughts', () => {
+  it('does not render an image inside a thought', () => {
+    const store = makeStore();
+    const message = {
+      type: 'ai',
+      id: 'ai-1',
+      content: 'Answer',
+      thinking: '![x](https://evil.test/a.png)',
+    } as unknown as Message;
+    const { container } = render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [HUMAN_MESSAGE, message] })} />
+      </Provider>,
+    );
+    expect(container.querySelector('img')).toBeNull();
+  });
+});
+
 describe('ChatMessagesView — errorMessage prop', () => {
   beforeEach(() => {
     vi.useFakeTimers();

@@ -150,6 +150,15 @@ describe('chats slice — appendMessageToChat', () => {
     expect(stored.thinking).toBe('Let me');
     expect(stored.content).toBe('The answer');
   });
+
+  it('replaces a thought when the update says to', () => {
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    const started: TestMessage = { type: 'ai', content: '', thinking: 'hello', id: 'msg-1', tool_calls: [] };
+    s = chatsReducer(s, appendMessageToChat({ chatId: 'c1', message: asMsg(started) }));
+    s = chatsReducer(s, updateLastMessageInChat({ chatId: 'c1', content: 'goodbye', part: 'thinking', replace: true }));
+    const stored = s.chats[0].messages[0] as TestMessage;
+    expect(stored.thinking).toBe('goodbye');
+  });
 });
 
 describe('chats slice — updateLastMessageInChat', () => {

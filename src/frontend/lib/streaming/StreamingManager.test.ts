@@ -379,6 +379,18 @@ describe('StreamingManager', () => {
     expect(callbacks.onToken).toHaveBeenCalledWith('Let me', 'msg-1', 'thinking');
   });
 
+  it('forwards a replaced thought as a full thought', async () => {
+    const payload = { type: 'token', content: 'goodbye', chunk_id: 0, message_id: 'msg-1', part: 'thinking', replace: true };
+    const sseBody = `data: ${JSON.stringify(payload)}\n\n` + 'data: [DONE]\n\n';
+    vi.mocked(fetch).mockResolvedValueOnce(makeStreamResponse(sseBody));
+
+    const callbacks = makeCallbacks();
+    const manager = new StreamingManager();
+    await manager.stream(BASE_REQUEST, callbacks);
+
+    expect(callbacks.onToken).toHaveBeenCalledWith('goodbye', 'msg-1', 'thinking', true);
+  });
+
   // ── Error message extraction from non-2xx JSON body ───────────────────────
   it('extracts "message" field from JSON body on non-2xx response', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(

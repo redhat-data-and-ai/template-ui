@@ -440,6 +440,10 @@ export function ChatPage({ threadId }: { threadId: string }) {
     const interruptId = interrupt.id;
     let cancelled = false;
     void (async () => {
+      const chosen = autoApproveAllTools
+        ? { allAutoApproved: true, decisions: approval.action_requests.map(() => ({ type: 'approve' as const })) }
+        : liveThread.current.checkAndAutoApprove(approval);
+      if (!chosen.allAutoApproved) return;
       let paused = false;
       for (let look = 0; look < 3 && !paused && !cancelled; look++) {
         if (autoApprovalAttempts.current.has(key)) return;
@@ -458,24 +462,11 @@ export function ChatPage({ threadId }: { threadId: string }) {
         const status = manager.getStatus();
         if (status === 'connecting' || status === 'streaming') manager.cancel();
       };
-      const fail = (err: unknown) => {
-        console.error('Auto-approve resume failed:', err);
-      };
       autoApprovalAttempts.current.add(key);
-      const current = liveThread.current;
-      if (autoApproveAllTools) {
-        stopLiveReply();
-        const allApproved = approval.action_requests.map(() => ({ type: 'approve' as const }));
-        current.resumeWithDecisions(allApproved, interruptId).catch(fail);
-        return;
-      }
-      const { allAutoApproved, decisions } = current.checkAndAutoApprove(approval);
-      if (!allAutoApproved || cancelled) {
-        autoApprovalAttempts.current.delete(key);
-        return;
-      }
       stopLiveReply();
-      current.resumeWithDecisions(decisions, interruptId).catch(fail);
+      liveThread.current.resumeWithDecisions(chosen.decisions, interruptId).catch((err: unknown) => {
+        console.error('Auto-approve resume failed:', err);
+      });
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

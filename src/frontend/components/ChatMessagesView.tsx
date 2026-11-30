@@ -687,7 +687,7 @@ function ThoughtProcess({
         <div className={cn('ml-1 pl-3 border-l-2 border-muted-foreground/15 space-y-2', !open && 'hidden')}>
           {thought ? (
             <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{thought}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{thought}</ReactMarkdown>
             </div>
           ) : null}
           {children}
@@ -811,7 +811,7 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
                   toolCount={0}
                 >
                   <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{item.text}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{item.text}</ReactMarkdown>
                   </div>
                 </ThoughtProcess>
               );

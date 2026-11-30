@@ -530,9 +530,26 @@ describe('waitUntilPaused', () => {
     vi.useFakeTimers();
     const read = vi.fn().mockResolvedValue(null);
     const pending = waitUntilPaused(read, () => false, async () => null);
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(110_000);
     await expect(pending).resolves.toBe(false);
     expect(read).toHaveBeenCalledTimes(30);
+    vi.useRealTimers();
+  });
+
+  it('waits longer after the first miss', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn()
+      .mockResolvedValueOnce('busy')
+      .mockResolvedValueOnce('busy')
+      .mockResolvedValueOnce('interrupted');
+    const pending = waitUntilPaused(read);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(read).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(3);
     vi.useRealTimers();
   });
 
@@ -546,7 +563,7 @@ describe('waitUntilPaused', () => {
     vi.useFakeTimers();
     const read = vi.fn().mockResolvedValue('error');
     const pending = waitUntilPaused(read, () => false, async () => true);
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(110_000);
     await expect(pending).resolves.toBe(false);
     expect(read).toHaveBeenCalledTimes(30);
     vi.useRealTimers();
