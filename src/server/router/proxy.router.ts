@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { getSettings } from '../utils/settings.js';
 import authCheckPlugin from '../plugins/auth-check.plugin.js';
 import { resolveXUserIdFromSession } from '../utils/session-identity.js';
+import { splitMessageParts } from '../message-parts.js';
 
 function getAgentHost(): string {
   const cfg = getSettings();
@@ -68,6 +69,12 @@ function extractText(content: unknown): string {
       .join('');
   }
   return '';
+}
+
+/** Answer text for the live stream. A plain string is sent unchanged so a half-written tag is not erased. Block content is split into thought and answer. */
+function streamedAnswer(raw: Record<string, any>): string {
+  if (typeof raw.content === 'string') return raw.content;
+  return splitMessageParts(raw).answer;
 }
 
 /**
@@ -236,11 +243,11 @@ function translateMessageEvent(
     const toolCalls = extractToolCalls(raw);
 
     if (toolCalls.length > 0) {
-      const fullText = extractText(raw.content);
+      const fullText = streamedAnswer(raw);
       return [[], fullText || prevPartial];
     }
 
-    const fullText = extractText(raw.content);
+    const fullText = streamedAnswer(raw);
     return [[], fullText];
   }
 
@@ -278,7 +285,7 @@ function translateMessageEvent(
     }
 
     if (msgType === 'ai' || msgType === 'aimessage') {
-      const fullText = extractText(raw.content);
+      const fullText = streamedAnswer(raw);
       if (fullText.length > 0) {
         return [[], fullText];
       }
@@ -508,8 +515,10 @@ async function proxyRoutes(fastify: FastifyInstance) {
         let chunkId = 0;
         let clientGone = false;
         let prevPartial = '';
+        let prevThinking = '';
         const sentMsgIds = new Set<string>();
         const completedTexts: string[] = [];
+        const completedIds = new Set<string>();
 
         reply.raw.on('close', () => {
           clientGone = true;
@@ -524,10 +533,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
         let interruptEmittedFromStream = false;
         const emittedInterruptIds = new Set<string>();
         let streamEndedNormally = false;
-        // Per-message tracking for draft_discard (suppress text from tool-call messages)
         let currentStreamingMsgId = '';
-        let textEmittedForCurrentMsg = false;
-        const discardedMsgIds = new Set<string>();
 
         try {
           while (!clientGone) {
@@ -625,13 +631,12 @@ async function proxyRoutes(fastify: FastifyInstance) {
                 }
 
                 // Reset per-message state before translation
-                if (sseType === 'messages/partial' && Array.isArray(parsed) && parsed.length > 0) {
+                if ((sseType === 'messages/partial' || sseType === 'messages/complete') && Array.isArray(parsed) && parsed.length > 0) {
                   const peekId = (parsed[0] as Record<string, any>)?.id ?? '';
                   if (peekId && peekId !== currentStreamingMsgId) {
                     currentStreamingMsgId = peekId;
-                    textEmittedForCurrentMsg = false;
                     prevPartial = '';
-                  } else if (!peekId) {
+                  } else if (!peekId && sseType === 'messages/partial') {
                     currentStreamingMsgId = '';
                   }
                 }
@@ -644,46 +649,73 @@ async function proxyRoutes(fastify: FastifyInstance) {
                   sentMsgIds,
                 );
 
-                // Detect tool_calls in partials and discard any text already streamed
-                if (sseType === 'messages/partial' && Array.isArray(parsed) && parsed.length > 0) {
-                  const partialMsg = parsed[0] as Record<string, any>;
-                  const partialMsgId = partialMsg?.id ?? '';
-                  const partialToolCalls = extractToolCalls(partialMsg ?? {});
-                  if (partialToolCalls.length > 0 && textEmittedForCurrentMsg) {
-                    reply.raw.write(`data: ${JSON.stringify({ type: 'draft_discard', chunk_id: chunkId })}\n\n`);
-                    chunkId++;
-                    textEmittedForCurrentMsg = false;
-                    hasEmittedTextTokens = false;
-                    prevPartial = nextPartial;
-                    discardedMsgIds.add(partialMsgId);
-                    completedTexts.length = 0;
+                let nextThinking = prevThinking;
+                const partialMsg = Array.isArray(parsed) && parsed.length > 0 ? parsed[0] : undefined;
+                const partialContent = partialMsg && typeof partialMsg === 'object'
+                  ? (partialMsg as Record<string, unknown>).content
+                  : undefined;
+                if (
+                  (sseType === 'messages/partial' || sseType === 'messages/complete')
+                  && partialMsg
+                  && typeof partialMsg === 'object'
+                ) {
+                  if (typeof partialContent === 'string') {
+                    const kwargs = (partialMsg as Record<string, unknown>).additional_kwargs;
+                    const extra = kwargs && typeof kwargs === 'object'
+                      ? (kwargs as Record<string, unknown>).reasoning_content ?? (kwargs as Record<string, unknown>).reasoning
+                      : undefined;
+                    if (typeof extra === 'string' && extra.length > 0) nextThinking = extra;
+                  } else {
+                    nextThinking = splitMessageParts(partialMsg).thinking;
                   }
                 }
-
-                if (nextPartial.length > prevPartial.length && uiChunks.length === 0) {
-                  const isEchoOfPrior = completedTexts.some(
-                    (ct) => nextPartial.length <= ct.length && ct.startsWith(nextPartial),
-                  );
-                  if (!isEchoOfPrior) {
-                    const delta = nextPartial.slice(prevPartial.length);
-                    const tokenPayload: Record<string, unknown> = { type: 'token', content: delta, chunk_id: chunkId };
+                const repeatedMessage = Boolean(currentStreamingMsgId) && completedIds.has(currentStreamingMsgId);
+                if (!repeatedMessage) {
+                  const thoughtContinued = nextThinking.startsWith(prevThinking);
+                  const thoughtReplaced = !thoughtContinued && nextThinking.length > 0;
+                  if ((thoughtContinued && nextThinking.length > prevThinking.length) || thoughtReplaced) {
+                    const thinkingPayload: Record<string, unknown> = {
+                      type: 'token',
+                      content: thoughtReplaced ? nextThinking : nextThinking.slice(prevThinking.length),
+                      chunk_id: chunkId,
+                      part: 'thinking',
+                    };
+                    if (thoughtReplaced) thinkingPayload.replace = true;
                     if (currentStreamingMsgId) {
-                      tokenPayload.message_id = currentStreamingMsgId;
+                      thinkingPayload.message_id = currentStreamingMsgId;
                     }
-                    reply.raw.write(`data: ${JSON.stringify(tokenPayload)}\n\n`);
+                    reply.raw.write(`data: ${JSON.stringify(thinkingPayload)}\n\n`);
                     chunkId++;
-                    hasEmittedTextTokens = true;
-                    textEmittedForCurrentMsg = true;
+                  }
+                  if (thoughtContinued || thoughtReplaced) {
+                    prevThinking = nextThinking;
+                  }
+
+                  if (nextPartial.length > prevPartial.length && uiChunks.length === 0) {
+                    const isEchoOfPrior = !currentStreamingMsgId && completedTexts.some(
+                      (ct) => nextPartial.length <= ct.length && ct.startsWith(nextPartial),
+                    );
+                    if (!isEchoOfPrior) {
+                      const delta = nextPartial.slice(prevPartial.length);
+                      const tokenPayload: Record<string, unknown> = {
+                        type: 'token',
+                        content: delta,
+                        chunk_id: chunkId,
+                        part: 'text',
+                      };
+                      if (currentStreamingMsgId) {
+                        tokenPayload.message_id = currentStreamingMsgId;
+                      }
+                      reply.raw.write(`data: ${JSON.stringify(tokenPayload)}\n\n`);
+                      chunkId++;
+                      hasEmittedTextTokens = true;
+                    }
                   }
                 }
 
-                if (sseType === 'messages/complete' && uiChunks.length === 0 && nextPartial.length > 0) {
-                  const completeMsgId = Array.isArray(parsed) && parsed.length > 0
-                    ? ((parsed[0] as Record<string, any>)?.id ?? '')
-                    : '';
-                  if (!discardedMsgIds.has(completeMsgId)) {
-                    completedTexts.push(nextPartial);
-                  }
+                if (sseType === 'messages/complete' && !repeatedMessage && uiChunks.length === 0 && nextPartial.length > 0) {
+                  completedTexts.push(nextPartial);
+                  if (currentStreamingMsgId) completedIds.add(currentStreamingMsgId);
                 }
 
                 prevPartial = nextPartial;
@@ -702,8 +734,11 @@ async function proxyRoutes(fastify: FastifyInstance) {
 
         if (!clientGone) {
           if (prevPartial.length > 0 && !hasEmittedTextTokens) {
-            const isEcho = completedTexts.some(
-              (ct) => prevPartial.length <= ct.length && ct.startsWith(prevPartial),
+            const repeatedFlush = Boolean(currentStreamingMsgId) && completedIds.has(currentStreamingMsgId);
+            const isEcho = repeatedFlush || (
+              !currentStreamingMsgId && completedTexts.some(
+                (ct) => prevPartial.length <= ct.length && ct.startsWith(prevPartial),
+              )
             );
             if (!isEcho) {
               const flush = { type: 'token', content: prevPartial, chunk_id: chunkId };

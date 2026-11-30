@@ -12,9 +12,6 @@ import toastsReducer from '../redux/slices/toasts';
 import userSettingsReducer from '../redux/slices/userSettings';
 import projectsReducer from '../redux/slices/projects';
 
-// jsdom does not implement scrollIntoView
-Element.prototype.scrollIntoView = vi.fn();
-
 // ── Store factory ─────────────────────────────────────────────────────────────
 
 function makeStore() {
@@ -55,6 +52,26 @@ function makeBaseProps(overrides: Record<string, unknown> = {}) {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+describe('ChatMessagesView — thoughts', () => {
+  it('does not render an image inside a thought', () => {
+    const store = makeStore();
+    const message = {
+      type: 'ai',
+      id: 'ai-1',
+      content: 'Answer',
+      thinking: 'See this ![x](https://evil.test/a.png)',
+    } as unknown as Message;
+    const { container } = render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [HUMAN_MESSAGE, message] })} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Thought process/ }));
+    expect(screen.getByText(/See this/)).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
+  });
+});
 
 describe('ChatMessagesView — errorMessage prop', () => {
   beforeEach(() => {
@@ -263,8 +280,13 @@ describe('ChatMessagesView — explicit interrupt ownership', () => {
     expect(screen.getByRole('button', { name: /^Approve/ })).toBeDisabled();
     expect(screen.queryByText(message)).not.toBeInTheDocument();
     rerender(<Provider store={store}><ChatMessagesView {...props} isResuming /></Provider>);
-    expect(screen.getByText(message)).toBeVisible();
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Approve/ })).toBeDisabled();
+    const current = { id: 'current', resumable: true, value: {
+      action_requests: [{ name: 'read_file', args: { file_path: '/tmp/current.txt' } }], review_configs: [],
+    } };
+    rerender(<Provider store={store}><ChatMessagesView {...props} pendingInterrupts={[current, interrupt]} isResuming resumingInterruptId="current" /></Provider>);
+    expect(screen.getByText(message)).toBeVisible();
     rerender(<Provider store={store}><ChatMessagesView {...props} isApprovalBusy={false} /></Provider>);
     expect(screen.queryByText(message)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Approve/ })).toBeEnabled();

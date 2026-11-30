@@ -14,7 +14,10 @@ import { ChatPage } from './ChatPage';
 vi.mock('../hooks/useStreamingAPI', () => ({ useStreamingAPI: vi.fn(), MAX_RETRIES: 3 }));
 const health = vi.hoisted(() => ({ status: 'healthy' }));
 vi.mock('../hooks/useAgentHealth', () => ({ useAgentHealth: () => health }));
-vi.mock('../services/agent-rest', () => ({ getThreadStateAndInterrupt: vi.fn() }));
+vi.mock('../services/agent-rest', () => ({
+  getThreadStateAndInterrupt: vi.fn(),
+  waitUntilPaused: vi.fn(async () => true),
+}));
 vi.mock('../services/feedback-api', () => ({ getThreadFeedback: vi.fn(async () => ({})) }));
 vi.mock('../components/ChatMessagesView', () => ({ ChatMessagesView: () => <div>Messages</div> }));
 
@@ -74,6 +77,23 @@ describe('ChatPage hydration ordering', () => {
     await act(async () => { resolveOld(old); });
     expect(store.getState().chats.chats[0].messages).toEqual(newer);
     expect(store.getState().chats.streamingStates['hydration-thread']?.pendingInterrupt).toBeUndefined();
+    view.unmount();
+  });
+
+  it('does not send an approval that no longer qualifies after the wait', async () => {
+    const { thread, ui, view } = setup();
+    thread.pendingInterrupt = {
+      id: 'a',
+      resumable: true,
+      value: { action_requests: [{ name: 'write_file', args: {} }], review_configs: [] },
+    };
+    thread.pendingInterrupts = [thread.pendingInterrupt];
+    thread.checkAndAutoApprove = vi.fn()
+      .mockReturnValueOnce({ allAutoApproved: true, decisions: [{ type: 'approve' }] })
+      .mockReturnValueOnce({ allAutoApproved: false, decisions: [] });
+    view.rerender(ui());
+    await waitFor(() => expect(thread.checkAndAutoApprove).toHaveBeenCalledTimes(2));
+    expect(thread.resumeWithDecisions).not.toHaveBeenCalled();
     view.unmount();
   });
 
