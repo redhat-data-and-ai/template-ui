@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@patternfly/react-core';
 import {
@@ -18,6 +18,7 @@ import {
   listWorkflowRuns,
   type WorkflowSummary,
   type WorkflowRun,
+  type NotificationConfig,
 } from '../services/workflows-api';
 
 function formatDate(d?: string | null): string {
@@ -62,30 +63,50 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  const refreshRuns = useCallback(async () => {
+    setLoadingRuns(true);
+    try {
+      setRuns(await listWorkflowRuns(wf.id));
+    } catch {
+      setRuns([]);
+    } finally {
+      setLoadingRuns(false);
+    }
+  }, [wf.id]);
 
   const toggleExpand = async () => {
     if (!expanded) {
-      setLoadingRuns(true);
-      try {
-        setRuns(await listWorkflowRuns(wf.id));
-      } catch { setRuns([]); }
-      finally { setLoadingRuns(false); }
+      await refreshRuns();
     }
     setExpanded(!expanded);
   };
 
   const act = async (fn: (id: string) => Promise<void>) => {
-    try { await fn(wf.id); onAction(); } catch { /* toast */ }
+    setActionError('');
+    try {
+      await fn(wf.id);
+      onAction();
+      if (expanded) {
+        await refreshRuns();
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Action failed');
+    }
   };
 
   const failCount = runs.filter(r => statusLabel(r.status) === 'Failed').length;
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden transition-colors">
-      {/* Card header — clickable to expand */}
-      <div
-        className="p-4 cursor-pointer hover:bg-secondary/20 transition-colors"
+      {/* Card header — keyboard-operable button */}
+      <button
+        type="button"
+        className="w-full p-4 cursor-pointer hover:bg-secondary/20 transition-colors text-left"
         onClick={toggleExpand}
+        aria-expanded={expanded}
+        aria-label={`${wf.name} workflow, ${wf.status}`}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1">
@@ -104,7 +125,6 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
               )}>
                 {wf.status.toUpperCase()}
               </span>
-              {/* Notification badges */}
               {failCount > 0 && (
                 <span className="flex items-center gap-0.5 text-[11px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-medium shrink-0">
                   <Bell className="w-3 h-3" /> {failCount} failed
@@ -121,7 +141,7 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
             <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" onClick={() => act(triggerWorkflow)}>
               <Play className="w-3.5 h-3.5" />
             </Button>
@@ -145,12 +165,18 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
             </Button>
           </div>
         </div>
-      </div>
+      </button>
+
+      {/* Action error banner */}
+      {actionError && (
+        <div className="px-4 py-2 bg-destructive/10 border-t border-destructive/20 text-destructive text-xs">
+          {actionError}
+        </div>
+      )}
 
       {/* Expanded: Notifications + Past Runs */}
       {expanded && (
         <div className="border-t border-border">
-          {/* Notifications section */}
           {runs.length > 0 && (
             <div className="px-4 py-3 border-b border-border/50 bg-secondary/10">
               <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1.5">
@@ -174,7 +200,6 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
             </div>
           )}
 
-          {/* Past Runs section */}
           <div className="px-4 py-3">
             <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
               Past Runs {runs.length > 0 && `(${runs.length})`}
@@ -236,12 +261,16 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
 }
 
 function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () => void; onSaved: () => void }) {
-  const [detail, setDetail] = useState<{ name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number } | null>(null);
+  const [detail, setDetail] = useState<{
+    name: string; cron: string; prompt: string; description: string;
+    service_account: string; timeout_minutes: number; retries: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
 
   useEffect(() => {
-    getWorkflow(wf.id).then((d) => {
-      if (d) {
+    getWorkflow(wf.id)
+      .then((d) => {
         setDetail({
           name: d.name,
           cron: d.cron || '',
@@ -251,9 +280,11 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
           timeout_minutes: d.timeout_minutes,
           retries: d.retries,
         });
-      }
-      setLoading(false);
-    });
+      })
+      .catch((err) => {
+        setFetchError(err instanceof Error ? err.message : 'Failed to load workflow details');
+      })
+      .finally(() => setLoading(false));
   }, [wf.id]);
 
   if (loading) {
@@ -264,11 +295,24 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
     );
   }
 
+  if (fetchError || !detail) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
+        <div className="bg-card border border-border rounded-xl p-6 max-w-sm mx-4" onClick={(e) => e.stopPropagation()}>
+          <p className="text-sm text-destructive mb-3">{fetchError || 'Could not load workflow details.'}</p>
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <CreateModal
       onClose={onClose}
       onCreated={onSaved}
-      editMode={detail || { name: wf.name, cron: wf.cron || '', prompt: '', description: '', service_account: '', timeout_minutes: 30, retries: 3 }}
+      editMode={detail}
     />
   );
 }
@@ -280,16 +324,25 @@ export function WorkflowsPage() {
   const [error, setError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
 
+  const latestRequest = useRef(0);
   const refresh = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     setLoading(true);
     setError('');
     try {
-      setWorkflows(await listWorkflows());
+      const result = await listWorkflows();
+      if (requestId === latestRequest.current) {
+        setWorkflows(result);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load workflows');
-      setWorkflows([]);
+      if (requestId === latestRequest.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load workflows');
+        setWorkflows([]);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -297,7 +350,6 @@ export function WorkflowsPage() {
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Header bar */}
       <div className="shrink-0 border-b border-border bg-card/60 backdrop-blur-sm px-6 py-3">
         <div className="max-w-4xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -324,7 +376,6 @@ export function WorkflowsPage() {
         </div>
       </div>
 
-      {/* Content */}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-4xl mx-auto px-6 py-6">
           {error && (
@@ -338,7 +389,7 @@ export function WorkflowsPage() {
               </div>
               <h3 className="text-base font-medium text-foreground mb-1">No workflows yet</h3>
               <p className="text-sm text-muted-foreground mb-5 max-w-sm">
-                Create a workflow to schedule your agent, or ask in chat: "Create a weekly report workflow".
+                Create a workflow to schedule your agent, or ask in chat: &quot;Create a weekly report workflow&quot;.
               </p>
               <button
                 onClick={() => setShowCreate(true)}
@@ -401,30 +452,58 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const buildNotificationConfig = (): NotificationConfig => ({
+    on_success: notifySuccess,
+    on_failure: notifyFailure,
+    on_timeout: notifyTimeout,
+    on_approval: notifyApproval,
+    email_enabled: emailEnabled,
+    email_recipients: emailRecipients || undefined,
+    email_smtp_host: emailSmtpHost || undefined,
+    email_smtp_port: emailSmtpPort || undefined,
+    email_from: emailFrom || undefined,
+    slack_enabled: slackEnabled,
+    slack_webhook_url: slackWebhookUrl || undefined,
+    slack_channel: slackChannel || undefined,
+    slack_bot_token: slackBotToken || undefined,
+    in_app_enabled: inAppEnabled,
+  });
+
+  const parseNumber = (value: string, fallback: number): number => {
+    if (!value.trim()) return fallback;
+    const n = Number(value);
+    return Number.isNaN(n) ? fallback : n;
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
     setBusy(true);
     setError('');
     try {
+      const notification = buildNotificationConfig();
       if (isEdit) {
-        const id = editMode!.name.startsWith('sched-') ? editMode!.name : `sched-${editMode!.name}`;
+        const id = `sched-${editMode!.name}`;
         await updateWorkflow(id, {
           prompt: prompt || undefined,
           cron: cron || undefined,
+          description: description || undefined,
           service_account: sa || undefined,
           timeout_minutes: timeoutMin,
           retries,
+          notification,
         });
       } else {
         await createWorkflow({
           name, prompt, cron, service_account: sa,
+          description: description || undefined,
           timeout_minutes: timeoutMin, retries,
+          notification,
         });
       }
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create workflow');
+      setError(err instanceof Error ? err.message : (isEdit ? 'Failed to update workflow' : 'Failed to create workflow'));
     } finally {
       setBusy(false);
     }
@@ -447,20 +526,19 @@ function CreateModal({ onClose, onCreated, editMode }: {
               <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">{error}</div>
             )}
 
-            {/* Required fields */}
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Workflow Name <span className="text-destructive">*</span></label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="weekly-sales-report" disabled={isEdit} className={cn(inputClass, isEdit && 'opacity-50 cursor-not-allowed')} />
+              <label htmlFor="wf-name" className="block text-sm font-medium text-foreground mb-1.5">Workflow Name <span className="text-destructive">*</span></label>
+              <input id="wf-name" name="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="weekly-sales-report" disabled={isEdit} className={cn(inputClass, isEdit && 'opacity-50 cursor-not-allowed')} />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Prompt <span className="text-destructive">*</span></label>
-              <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Analyze last week's intake data and summarize trends." rows={3} className={`${inputClass} resize-none`} />
+              <label htmlFor="wf-prompt" className="block text-sm font-medium text-foreground mb-1.5">Prompt <span className="text-destructive">*</span></label>
+              <textarea id="wf-prompt" name="prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Analyze last week's intake data and summarize trends." rows={3} className={`${inputClass} resize-none`} />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Cron Schedule <span className="text-destructive">*</span></label>
-              <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * MON" className={`${inputClass} font-mono`} />
+              <label htmlFor="wf-cron" className="block text-sm font-medium text-foreground mb-1.5">Cron Schedule <span className="text-destructive">*</span></label>
+              <input id="wf-cron" name="cron" value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * MON" className={`${inputClass} font-mono`} />
               <p className="text-xs text-muted-foreground mt-1">
                 Examples: <code className="bg-secondary/60 px-1 rounded text-[11px]">0 9 * * MON</code> Mon 9 AM,{' '}
                 <code className="bg-secondary/60 px-1 rounded text-[11px]">*/30 * * * *</code> every 30 min
@@ -468,8 +546,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Description</label>
-              <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Weekly sales data analysis and trend summary" className={inputClass} />
+              <label htmlFor="wf-description" className="block text-sm font-medium text-foreground mb-1.5">Description</label>
+              <input id="wf-description" name="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Weekly sales data analysis and trend summary" className={inputClass} />
             </div>
 
             {/* Advanced Settings */}
@@ -483,17 +561,17 @@ function CreateModal({ onClose, onCreated, editMode }: {
                 <div className="px-3 pb-3 space-y-3 border-t border-border/50">
                   <div className="grid grid-cols-2 gap-3 mt-3">
                     <div>
-                      <label className="block text-xs font-medium text-foreground mb-1">Timeout (minutes)</label>
-                      <input type="number" value={timeoutMin} onChange={(e) => setTimeoutMin(Number(e.target.value))} min={1} max={120} className={inputClass} />
+                      <label htmlFor="wf-timeout" className="block text-xs font-medium text-foreground mb-1">Timeout (minutes)</label>
+                      <input id="wf-timeout" name="timeout_minutes" type="number" value={timeoutMin} onChange={(e) => setTimeoutMin(parseNumber(e.target.value, 30))} min={1} max={120} className={inputClass} />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-foreground mb-1">Retries</label>
-                      <input type="number" value={retries} onChange={(e) => setRetries(Number(e.target.value))} min={0} max={10} className={inputClass} />
+                      <label htmlFor="wf-retries" className="block text-xs font-medium text-foreground mb-1">Retries</label>
+                      <input id="wf-retries" name="retries" type="number" value={retries} onChange={(e) => setRetries(parseNumber(e.target.value, 3))} min={0} max={10} className={inputClass} />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-foreground mb-1">Service Account</label>
-                    <input value={sa} onChange={(e) => setSa(e.target.value)} placeholder="sa-weekly-report" className={inputClass} />
+                    <label htmlFor="wf-sa" className="block text-xs font-medium text-foreground mb-1">Service Account</label>
+                    <input id="wf-sa" name="service_account" value={sa} onChange={(e) => setSa(e.target.value)} placeholder="sa-weekly-report" className={inputClass} />
                   </div>
                 </div>
               )}
@@ -508,9 +586,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
               </button>
               {showNotifications && (
                 <div className="px-3 pb-3 space-y-4 border-t border-border/50 mt-0">
-                  {/* Events */}
                   <div className="mt-3">
-                    <label className="block text-xs font-medium text-foreground mb-2">Notify on</label>
+                    <span className="block text-xs font-medium text-foreground mb-2">Notify on</span>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
                         <input type="checkbox" checked={notifySuccess} onChange={(e) => setNotifySuccess(e.target.checked)} className={checkboxClass} /> Success
@@ -527,11 +604,9 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     </div>
                   </div>
 
-                  {/* Channels */}
                   <div className="space-y-3">
-                    <label className="block text-xs font-medium text-foreground">Channels</label>
+                    <span className="block text-xs font-medium text-foreground">Channels</span>
 
-                    {/* In-App */}
                     <div className="rounded-lg border border-border/40 p-2.5">
                       <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
                         <input type="checkbox" checked={inAppEnabled} onChange={(e) => setInAppEnabled(e.target.checked)} className={checkboxClass} /> In-App Notifications
@@ -539,7 +614,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       <p className="text-[11px] text-muted-foreground mt-1 ml-6">Shown in the notification bell inside the UI</p>
                     </div>
 
-                    {/* Email */}
                     <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
                       <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
                         <input type="checkbox" checked={emailEnabled} onChange={(e) => setEmailEnabled(e.target.checked)} className={checkboxClass} /> Email
@@ -547,28 +621,27 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       {emailEnabled && (
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
-                            <label className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
-                            <input value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
+                            <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
+                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div>
-                              <label className="block text-[11px] text-muted-foreground mb-0.5">SMTP Host</label>
-                              <input value={emailSmtpHost} onChange={(e) => setEmailSmtpHost(e.target.value)} placeholder="smtp.gmail.com" className={`${inputClass} text-xs`} />
+                              <label htmlFor="wf-smtp-host" className="block text-[11px] text-muted-foreground mb-0.5">SMTP Host</label>
+                              <input id="wf-smtp-host" value={emailSmtpHost} onChange={(e) => setEmailSmtpHost(e.target.value)} placeholder="smtp.gmail.com" className={`${inputClass} text-xs`} />
                             </div>
                             <div>
-                              <label className="block text-[11px] text-muted-foreground mb-0.5">SMTP Port</label>
-                              <input value={emailSmtpPort} onChange={(e) => setEmailSmtpPort(e.target.value)} placeholder="587" className={`${inputClass} text-xs`} />
+                              <label htmlFor="wf-smtp-port" className="block text-[11px] text-muted-foreground mb-0.5">SMTP Port</label>
+                              <input id="wf-smtp-port" value={emailSmtpPort} onChange={(e) => setEmailSmtpPort(e.target.value)} placeholder="587" className={`${inputClass} text-xs`} />
                             </div>
                           </div>
                           <div>
-                            <label className="block text-[11px] text-muted-foreground mb-0.5">From Address</label>
-                            <input value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="workflows@acme.com" className={`${inputClass} text-xs`} />
+                            <label htmlFor="wf-email-from" className="block text-[11px] text-muted-foreground mb-0.5">From Address</label>
+                            <input id="wf-email-from" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="workflows@acme.com" className={`${inputClass} text-xs`} />
                           </div>
                         </div>
                       )}
                     </div>
 
-                    {/* Slack */}
                     <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
                       <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
                         <input type="checkbox" checked={slackEnabled} onChange={(e) => setSlackEnabled(e.target.checked)} className={checkboxClass} /> Slack
@@ -576,16 +649,16 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       {slackEnabled && (
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
-                            <label className="block text-[11px] text-muted-foreground mb-0.5">Webhook URL</label>
-                            <input value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/T.../B.../xxx" className={`${inputClass} text-xs font-mono`} />
+                            <label htmlFor="wf-slack-webhook" className="block text-[11px] text-muted-foreground mb-0.5">Webhook URL</label>
+                            <input id="wf-slack-webhook" value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/T.../B.../xxx" className={`${inputClass} text-xs font-mono`} />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-muted-foreground mb-0.5">Channel</label>
-                            <input value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)} placeholder="#workflow-alerts" className={`${inputClass} text-xs`} />
+                            <label htmlFor="wf-slack-channel" className="block text-[11px] text-muted-foreground mb-0.5">Channel</label>
+                            <input id="wf-slack-channel" value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)} placeholder="#workflow-alerts" className={`${inputClass} text-xs`} />
                           </div>
                           <div>
-                            <label className="block text-[11px] text-muted-foreground mb-0.5">Bot Token (optional, for rich messages)</label>
-                            <input type="password" value={slackBotToken} onChange={(e) => setSlackBotToken(e.target.value)} placeholder="xoxb-..." className={`${inputClass} text-xs font-mono`} />
+                            <label htmlFor="wf-slack-token" className="block text-[11px] text-muted-foreground mb-0.5">Bot Token (optional, for rich messages)</label>
+                            <input id="wf-slack-token" type="password" value={slackBotToken} onChange={(e) => setSlackBotToken(e.target.value)} placeholder="xoxb-..." className={`${inputClass} text-xs font-mono`} />
                           </div>
                           <p className="text-[11px] text-muted-foreground">
                             Create a Slack app at <span className="text-primary">api.slack.com/apps</span>, enable Incoming Webhooks, and add the webhook URL above.
