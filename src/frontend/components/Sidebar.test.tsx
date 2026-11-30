@@ -4,6 +4,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '../test-utils/render';
 import { Sidebar } from './Sidebar';
+import { isPrivilegedUser } from '../lib/role-utils';
 
 const mockNavigate = vi.fn();
 
@@ -14,6 +15,10 @@ vi.mock('react-router-dom', async () => {
     useNavigate: () => mockNavigate,
   };
 });
+
+vi.mock('../lib/role-utils', () => ({
+  isPrivilegedUser: vi.fn(() => false),
+}));
 
 const sidebarProps = {
   chatHistory: [],
@@ -300,5 +305,43 @@ describe('Sidebar — add chat to project', () => {
     await waitFor(() => {
       expect(onAssignThread).toHaveBeenCalledWith('c1', null);
     });
+  });
+});
+
+describe('Sidebar — workflow RBAC', () => {
+  beforeEach(() => {
+    mockNavigate.mockReset();
+  });
+
+  it('hides Manage Workflows for non-privileged users', () => {
+    vi.mocked(isPrivilegedUser).mockReturnValue(false);
+
+    renderWithProviders(
+      <Sidebar {...sidebarProps} />,
+    );
+
+    expect(screen.queryByText('Manage Workflows')).not.toBeInTheDocument();
+  });
+
+  it('shows Manage Workflows for privileged users', () => {
+    vi.mocked(isPrivilegedUser).mockReturnValue(true);
+
+    renderWithProviders(
+      <Sidebar {...sidebarProps} />,
+    );
+
+    expect(screen.getByText('Manage Workflows')).toBeInTheDocument();
+  });
+
+  it('navigates to /workflows when Manage Workflows is clicked', async () => {
+    vi.mocked(isPrivilegedUser).mockReturnValue(true);
+    const user = userEvent.setup();
+
+    renderWithProviders(
+      <Sidebar {...sidebarProps} />,
+    );
+
+    await user.click(screen.getByText('Manage Workflows'));
+    expect(mockNavigate).toHaveBeenCalledWith('/workflows');
   });
 });
