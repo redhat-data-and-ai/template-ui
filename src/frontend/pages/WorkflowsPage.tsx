@@ -1,0 +1,613 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button } from '@patternfly/react-core';
+import {
+  ArrowLeft, Workflow, Plus, Play, Pause, Trash2, RefreshCw, Clock,
+  ChevronDown, ChevronRight, CheckCircle2, XCircle, AlertCircle, Bell, Pencil,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import {
+  listWorkflows,
+  getWorkflow,
+  createWorkflow,
+  updateWorkflow,
+  triggerWorkflow,
+  pauseWorkflow,
+  resumeWorkflow,
+  deleteWorkflow,
+  listWorkflowRuns,
+  type WorkflowSummary,
+  type WorkflowRun,
+} from '../services/workflows-api';
+
+function formatDate(d?: string | null): string {
+  if (!d || d === 'None') return '--';
+  try { return new Date(d).toLocaleString(); } catch { return String(d); }
+}
+
+function relativeTime(d?: string | null): string {
+  if (!d || d === 'None') return '--';
+  try {
+    const diff = Date.now() - new Date(d).getTime();
+    const mins = Math.floor(diff / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ago`;
+  } catch { return String(d); }
+}
+
+function statusIcon(status: string) {
+  const s = status.toLowerCase();
+  if (s.includes('completed') || s.includes('2')) return <CheckCircle2 className="w-3.5 h-3.5 text-green-400" />;
+  if (s.includes('failed') || s.includes('3')) return <XCircle className="w-3.5 h-3.5 text-red-400" />;
+  if (s.includes('running') || s.includes('1')) return <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin" />;
+  if (s.includes('canceled') || s.includes('5')) return <XCircle className="w-3.5 h-3.5 text-yellow-400" />;
+  return <AlertCircle className="w-3.5 h-3.5 text-muted-foreground" />;
+}
+
+function statusLabel(status: string): string {
+  const s = status.toLowerCase();
+  if (s.includes('2') || s.includes('completed')) return 'Completed';
+  if (s.includes('3') || s.includes('failed')) return 'Failed';
+  if (s.includes('1') || s.includes('running')) return 'Running';
+  if (s.includes('5') || s.includes('canceled')) return 'Canceled';
+  return status;
+}
+
+function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [runs, setRuns] = useState<WorkflowRun[]>([]);
+  const [loadingRuns, setLoadingRuns] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  const toggleExpand = async () => {
+    if (!expanded) {
+      setLoadingRuns(true);
+      try {
+        setRuns(await listWorkflowRuns(wf.id));
+      } catch { setRuns([]); }
+      finally { setLoadingRuns(false); }
+    }
+    setExpanded(!expanded);
+  };
+
+  const act = async (fn: (id: string) => Promise<void>) => {
+    try { await fn(wf.id); onAction(); } catch { /* toast */ }
+  };
+
+  const failCount = runs.filter(r => statusLabel(r.status) === 'Failed').length;
+
+  return (
+    <div className="rounded-lg border border-border bg-card overflow-hidden transition-colors">
+      {/* Card header — clickable to expand */}
+      <div
+        className="p-4 cursor-pointer hover:bg-secondary/20 transition-colors"
+        onClick={toggleExpand}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 mb-1.5">
+              {expanded
+                ? <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+                : <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+              }
+              <Clock className="w-4 h-4 text-muted-foreground shrink-0" />
+              <span className="text-sm font-medium text-foreground truncate">{wf.name}</span>
+              <span className={cn(
+                'text-[11px] px-1.5 py-0.5 rounded font-medium shrink-0',
+                wf.status === 'active'
+                  ? 'bg-green-500/15 text-green-400'
+                  : 'bg-yellow-500/15 text-yellow-400',
+              )}>
+                {wf.status.toUpperCase()}
+              </span>
+              {/* Notification badges */}
+              {failCount > 0 && (
+                <span className="flex items-center gap-0.5 text-[11px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 font-medium shrink-0">
+                  <Bell className="w-3 h-3" /> {failCount} failed
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-muted-foreground space-y-0.5 ml-6">
+              {wf.cron && (
+                <div>Schedule: <code className="bg-secondary/60 px-1 py-0.5 rounded text-[11px]">{wf.cron}</code></div>
+              )}
+              <div className="flex gap-4">
+                <span>Next: {formatDate(wf.next_run)}</span>
+                <span>Last: {wf.last_run ? relativeTime(wf.last_run) : '--'}</span>
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" onClick={() => act(triggerWorkflow)}>
+              <Play className="w-3.5 h-3.5" />
+            </Button>
+            {wf.status === 'active' ? (
+              <Button variant="plain" size="sm" className="!p-1.5" aria-label="Pause" onClick={() => act(pauseWorkflow)}>
+                <Pause className="w-3.5 h-3.5" />
+              </Button>
+            ) : (
+              <Button variant="plain" size="sm" className="!p-1.5" aria-label="Resume" onClick={() => act(resumeWorkflow)}>
+                <Play className="w-3.5 h-3.5 text-green-400" />
+              </Button>
+            )}
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Edit" onClick={() => setEditing(true)}>
+              <Pencil className="w-3.5 h-3.5" />
+            </Button>
+            <Button
+              variant="plain" size="sm" className="!p-1.5 hover:text-destructive" aria-label="Delete"
+              onClick={() => { if (confirm('Delete this workflow?')) act(deleteWorkflow); }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Expanded: Notifications + Past Runs */}
+      {expanded && (
+        <div className="border-t border-border">
+          {/* Notifications section */}
+          {runs.length > 0 && (
+            <div className="px-4 py-3 border-b border-border/50 bg-secondary/10">
+              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <Bell className="w-3 h-3" /> Recent Notifications
+              </h4>
+              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                {runs.slice(0, 5).map((run) => (
+                  <div key={run.run_id} className="flex items-center gap-2 text-xs">
+                    {statusIcon(run.status)}
+                    <span className="text-muted-foreground">{relativeTime(run.start_time)}</span>
+                    <span className="text-foreground">
+                      {statusLabel(run.status) === 'Completed' && 'Workflow completed successfully'}
+                      {statusLabel(run.status) === 'Failed' && 'Workflow failed'}
+                      {statusLabel(run.status) === 'Running' && 'Workflow is running...'}
+                      {statusLabel(run.status) === 'Canceled' && 'Workflow was canceled'}
+                      {!['Completed', 'Failed', 'Running', 'Canceled'].includes(statusLabel(run.status)) && `Status: ${statusLabel(run.status)}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Past Runs section */}
+          <div className="px-4 py-3">
+            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
+              Past Runs {runs.length > 0 && `(${runs.length})`}
+            </h4>
+            {loadingRuns && (
+              <div className="text-xs text-muted-foreground py-2">Loading runs...</div>
+            )}
+            {!loadingRuns && runs.length === 0 && (
+              <div className="text-xs text-muted-foreground py-2">No runs yet. Click the play button to trigger a run.</div>
+            )}
+            {!loadingRuns && runs.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-muted-foreground border-b border-border/50">
+                      <th className="text-left py-1.5 pr-4 font-medium">Status</th>
+                      <th className="text-left py-1.5 pr-4 font-medium">Run ID</th>
+                      <th className="text-left py-1.5 pr-4 font-medium">Started</th>
+                      <th className="text-left py-1.5 font-medium">Duration</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {runs.map((run) => {
+                      const duration = run.close_time && run.start_time
+                        ? `${Math.round((new Date(run.close_time).getTime() - new Date(run.start_time).getTime()) / 1000)}s`
+                        : statusLabel(run.status) === 'Running' ? 'in progress' : '--';
+                      return (
+                        <tr key={run.run_id} className="border-b border-border/30 last:border-0">
+                          <td className="py-1.5 pr-4">
+                            <div className="flex items-center gap-1.5">
+                              {statusIcon(run.status)}
+                              <span className={cn(
+                                statusLabel(run.status) === 'Completed' && 'text-green-400',
+                                statusLabel(run.status) === 'Failed' && 'text-red-400',
+                                statusLabel(run.status) === 'Running' && 'text-blue-400',
+                              )}>
+                                {statusLabel(run.status)}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-1.5 pr-4 font-mono text-muted-foreground">{run.run_id.slice(0, 20)}...</td>
+                          <td className="py-1.5 pr-4 text-muted-foreground">{formatDate(run.start_time)}</td>
+                          <td className="py-1.5 text-muted-foreground">{duration}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {editing && (
+        <EditModal wf={wf} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onAction(); }} />
+      )}
+    </div>
+  );
+}
+
+function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () => void; onSaved: () => void }) {
+  const [detail, setDetail] = useState<{ name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number } | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    getWorkflow(wf.id).then((d) => {
+      if (d) {
+        setDetail({
+          name: d.name,
+          cron: d.cron || '',
+          prompt: d.prompt,
+          description: d.description,
+          service_account: d.service_account,
+          timeout_minutes: d.timeout_minutes,
+          retries: d.retries,
+        });
+      }
+      setLoading(false);
+    });
+  }, [wf.id]);
+
+  if (loading) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">Loading workflow...</div>
+      </div>
+    );
+  }
+
+  return (
+    <CreateModal
+      onClose={onClose}
+      onCreated={onSaved}
+      editMode={detail || { name: wf.name, cron: wf.cron || '', prompt: '', description: '', service_account: '', timeout_minutes: 30, retries: 3 }}
+    />
+  );
+}
+
+export function WorkflowsPage() {
+  const navigate = useNavigate();
+  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setWorkflows(await listWorkflows());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load workflows');
+      setWorkflows([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+      {/* Header bar */}
+      <div className="shrink-0 border-b border-border bg-card/60 backdrop-blur-sm px-6 py-3">
+        <div className="max-w-4xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Button variant="plain" size="sm" onClick={() => navigate('/')} aria-label="Back to home" className="!p-1.5">
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </Button>
+            <h1 className="text-lg font-semibold text-foreground flex items-center gap-2">
+              <Workflow className="w-5 h-5" aria-hidden="true" />
+              Workflows
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="plain" size="sm" onClick={refresh} aria-label="Refresh" className="!p-1.5">
+              <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} aria-hidden="true" />
+            </Button>
+            <button
+              onClick={() => setShowCreate(true)}
+              className="px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-4xl mx-auto px-6 py-6">
+          {error && (
+            <div className="mb-4 p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">{error}</div>
+          )}
+
+          {!loading && workflows.length === 0 && !error && (
+            <div className="flex flex-col items-center justify-center py-20 text-center">
+              <div className="w-14 h-14 rounded-full bg-muted/50 flex items-center justify-center mb-4">
+                <Workflow className="w-7 h-7 text-muted-foreground/50" />
+              </div>
+              <h3 className="text-base font-medium text-foreground mb-1">No workflows yet</h3>
+              <p className="text-sm text-muted-foreground mb-5 max-w-sm">
+                Create a workflow to schedule your agent, or ask in chat: "Create a weekly report workflow".
+              </p>
+              <button
+                onClick={() => setShowCreate(true)}
+                className="px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors flex items-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Create your first workflow
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {workflows.map((wf) => (
+              <WorkflowCard key={wf.id} wf={wf} onAction={refresh} />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {showCreate && (
+        <CreateModal onClose={() => setShowCreate(false)} onCreated={() => { setShowCreate(false); refresh(); }} />
+      )}
+    </div>
+  );
+}
+
+function CreateModal({ onClose, onCreated, editMode }: {
+  onClose: () => void;
+  onCreated: () => void;
+  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number };
+}) {
+  const isEdit = !!editMode;
+  const [name, setName] = useState(editMode?.name || '');
+  const [description, setDescription] = useState(editMode?.description || '');
+  const [prompt, setPrompt] = useState(editMode?.prompt || '');
+  const [cron, setCron] = useState(editMode?.cron || '');
+  const [sa, setSa] = useState(editMode?.service_account || '');
+  const [timeoutMin, setTimeoutMin] = useState(editMode?.timeout_minutes ?? 30);
+  const [retries, setRetries] = useState(editMode?.retries ?? 3);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const [notifySuccess, setNotifySuccess] = useState(true);
+  const [notifyFailure, setNotifyFailure] = useState(true);
+  const [notifyTimeout, setNotifyTimeout] = useState(true);
+  const [notifyApproval, setNotifyApproval] = useState(false);
+
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailRecipients, setEmailRecipients] = useState('');
+  const [emailSmtpHost, setEmailSmtpHost] = useState('');
+  const [emailSmtpPort, setEmailSmtpPort] = useState('587');
+  const [emailFrom, setEmailFrom] = useState('');
+
+  const [slackEnabled, setSlackEnabled] = useState(false);
+  const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
+  const [slackChannel, setSlackChannel] = useState('');
+  const [slackBotToken, setSlackBotToken] = useState('');
+
+  const [inAppEnabled, setInAppEnabled] = useState(true);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      if (isEdit) {
+        const id = editMode!.name.startsWith('sched-') ? editMode!.name : `sched-${editMode!.name}`;
+        await updateWorkflow(id, {
+          prompt: prompt || undefined,
+          cron: cron || undefined,
+          service_account: sa || undefined,
+          timeout_minutes: timeoutMin,
+          retries,
+        });
+      } else {
+        await createWorkflow({
+          name, prompt, cron, service_account: sa,
+          timeout_minutes: timeoutMin, retries,
+        });
+      }
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create workflow');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputClass = "w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40";
+  const checkboxClass = "w-4 h-4 rounded border-border bg-background text-primary focus:ring-primary/40 accent-primary";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="px-6 py-4 border-b border-border shrink-0">
+          <h2 className="text-base font-semibold text-foreground">{isEdit ? `Edit Workflow: ${editMode!.name}` : 'Create Workflow'}</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a cron. You can also create workflows via chat.'}</p>
+        </div>
+
+        <form onSubmit={submit} className="flex flex-col flex-1 min-h-0">
+          <div className="px-6 py-4 space-y-4 overflow-y-auto flex-1">
+            {error && (
+              <div className="p-2.5 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-sm">{error}</div>
+            )}
+
+            {/* Required fields */}
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">Workflow Name <span className="text-destructive">*</span></label>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="weekly-sales-report" disabled={isEdit} className={cn(inputClass, isEdit && 'opacity-50 cursor-not-allowed')} />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">Prompt <span className="text-destructive">*</span></label>
+              <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Analyze last week's intake data and summarize trends." rows={3} className={`${inputClass} resize-none`} />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">Cron Schedule <span className="text-destructive">*</span></label>
+              <input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * MON" className={`${inputClass} font-mono`} />
+              <p className="text-xs text-muted-foreground mt-1">
+                Examples: <code className="bg-secondary/60 px-1 rounded text-[11px]">0 9 * * MON</code> Mon 9 AM,{' '}
+                <code className="bg-secondary/60 px-1 rounded text-[11px]">*/30 * * * *</code> every 30 min
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">Description</label>
+              <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Weekly sales data analysis and trend summary" className={inputClass} />
+            </div>
+
+            {/* Advanced Settings */}
+            <div className="border border-border/50 rounded-lg overflow-hidden">
+              <button type="button" onClick={() => setShowAdvanced(!showAdvanced)}
+                className="w-full px-3 py-2 flex items-center justify-between text-sm font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
+                <span>Advanced Settings</span>
+                {showAdvanced ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+              {showAdvanced && (
+                <div className="px-3 pb-3 space-y-3 border-t border-border/50">
+                  <div className="grid grid-cols-2 gap-3 mt-3">
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">Timeout (minutes)</label>
+                      <input type="number" value={timeoutMin} onChange={(e) => setTimeoutMin(Number(e.target.value))} min={1} max={120} className={inputClass} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-foreground mb-1">Retries</label>
+                      <input type="number" value={retries} onChange={(e) => setRetries(Number(e.target.value))} min={0} max={10} className={inputClass} />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-foreground mb-1">Service Account</label>
+                    <input value={sa} onChange={(e) => setSa(e.target.value)} placeholder="sa-weekly-report" className={inputClass} />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Notification Settings */}
+            <div className="border border-border/50 rounded-lg overflow-hidden">
+              <button type="button" onClick={() => setShowNotifications(!showNotifications)}
+                className="w-full px-3 py-2 flex items-center justify-between text-sm font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer">
+                <span>Notifications</span>
+                {showNotifications ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+              </button>
+              {showNotifications && (
+                <div className="px-3 pb-3 space-y-4 border-t border-border/50 mt-0">
+                  {/* Events */}
+                  <div className="mt-3">
+                    <label className="block text-xs font-medium text-foreground mb-2">Notify on</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
+                        <input type="checkbox" checked={notifySuccess} onChange={(e) => setNotifySuccess(e.target.checked)} className={checkboxClass} /> Success
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
+                        <input type="checkbox" checked={notifyFailure} onChange={(e) => setNotifyFailure(e.target.checked)} className={checkboxClass} /> Failure
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
+                        <input type="checkbox" checked={notifyTimeout} onChange={(e) => setNotifyTimeout(e.target.checked)} className={checkboxClass} /> Timeout
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
+                        <input type="checkbox" checked={notifyApproval} onChange={(e) => setNotifyApproval(e.target.checked)} className={checkboxClass} /> Approval needed
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Channels */}
+                  <div className="space-y-3">
+                    <label className="block text-xs font-medium text-foreground">Channels</label>
+
+                    {/* In-App */}
+                    <div className="rounded-lg border border-border/40 p-2.5">
+                      <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                        <input type="checkbox" checked={inAppEnabled} onChange={(e) => setInAppEnabled(e.target.checked)} className={checkboxClass} /> In-App Notifications
+                      </label>
+                      <p className="text-[11px] text-muted-foreground mt-1 ml-6">Shown in the notification bell inside the UI</p>
+                    </div>
+
+                    {/* Email */}
+                    <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
+                      <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                        <input type="checkbox" checked={emailEnabled} onChange={(e) => setEmailEnabled(e.target.checked)} className={checkboxClass} /> Email
+                      </label>
+                      {emailEnabled && (
+                        <div className="ml-6 space-y-2 mt-1">
+                          <div>
+                            <label className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
+                            <input value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-muted-foreground mb-0.5">SMTP Host</label>
+                              <input value={emailSmtpHost} onChange={(e) => setEmailSmtpHost(e.target.value)} placeholder="smtp.gmail.com" className={`${inputClass} text-xs`} />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-muted-foreground mb-0.5">SMTP Port</label>
+                              <input value={emailSmtpPort} onChange={(e) => setEmailSmtpPort(e.target.value)} placeholder="587" className={`${inputClass} text-xs`} />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-muted-foreground mb-0.5">From Address</label>
+                            <input value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="workflows@acme.com" className={`${inputClass} text-xs`} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Slack */}
+                    <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
+                      <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                        <input type="checkbox" checked={slackEnabled} onChange={(e) => setSlackEnabled(e.target.checked)} className={checkboxClass} /> Slack
+                      </label>
+                      {slackEnabled && (
+                        <div className="ml-6 space-y-2 mt-1">
+                          <div>
+                            <label className="block text-[11px] text-muted-foreground mb-0.5">Webhook URL</label>
+                            <input value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/T.../B.../xxx" className={`${inputClass} text-xs font-mono`} />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-muted-foreground mb-0.5">Channel</label>
+                            <input value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)} placeholder="#workflow-alerts" className={`${inputClass} text-xs`} />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] text-muted-foreground mb-0.5">Bot Token (optional, for rich messages)</label>
+                            <input type="password" value={slackBotToken} onChange={(e) => setSlackBotToken(e.target.value)} placeholder="xoxb-..." className={`${inputClass} text-xs font-mono`} />
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Create a Slack app at <span className="text-primary">api.slack.com/apps</span>, enable Incoming Webhooks, and add the webhook URL above.
+                            For rich messages with actions, also add a Bot Token (OAuth &amp; Permissions &gt; Bot User OAuth Token).
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="px-6 py-3 border-t border-border flex justify-end gap-2 bg-secondary/20 shrink-0">
+            <button type="button" onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">Cancel</button>
+            <button type="submit" disabled={busy} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer">
+              {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Workflow')}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

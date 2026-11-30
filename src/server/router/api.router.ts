@@ -126,6 +126,47 @@ async function apiRoutes(fastify: FastifyInstance) {
     protectedRoutes.get("/v1/history/:threadId", async (request: FastifyRequest<{ Params: { threadId: string } }>, reply: FastifyReply) => {
       return handleHistoryGet(protectedRoutes, request, reply);
     });
+
+    // Workflow routes — proxy to agent's /api/workflows
+    const wfAgentHost = (() => {
+      const cfg = getSettings();
+      return cfg.agent.endpoint || process.env.AGENT_HOST || "http://localhost:5002";
+    })();
+
+    async function proxyWorkflow(request: FastifyRequest, reply: FastifyReply, agentPath: string) {
+      try {
+        const headers: Record<string, string> = {};
+        const accessToken = request.session?.token?.access_token;
+        if (accessToken) {
+          headers["Authorization"] = `Bearer ${accessToken}`;
+        }
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          headers["Content-Type"] = "application/json";
+        }
+        const fetchOpts: RequestInit = { method: request.method, headers };
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          fetchOpts.body = JSON.stringify(request.body ?? {});
+        }
+        const resp = await fetch(`${wfAgentHost}${agentPath}`, fetchOpts);
+        const data = await resp.text();
+        return reply.code(resp.status).header("Content-Type", "application/json").send(data);
+      } catch {
+        return reply.code(502).send({ error: "Agent unreachable" });
+      }
+    }
+
+    protectedRoutes.get("/workflows", async (request, reply) => {
+      return proxyWorkflow(request, reply, "/api/workflows");
+    });
+
+    protectedRoutes.post("/workflows", async (request, reply) => {
+      return proxyWorkflow(request, reply, "/api/workflows");
+    });
+
+    protectedRoutes.all("/workflows/*", async (request, reply) => {
+      const subpath = (request.params as Record<string, string>)["*"] || "";
+      return proxyWorkflow(request, reply, `/api/workflows/${subpath}`);
+    });
   });
 }
 
