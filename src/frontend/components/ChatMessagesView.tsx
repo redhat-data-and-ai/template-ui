@@ -529,6 +529,9 @@ function CurrentTurnStatus({ messages }: { messages: Message[] }) {
               ) : (
                 <Loader2 className="w-3.5 h-3.5 text-primary animate-spin flex-shrink-0" aria-hidden="true" />
               )}
+              <span className="sr-only">
+                {step.status === 'error' ? 'Failed' : step.status === 'done' ? 'Completed' : 'Running'}
+              </span>
               <span className={step.status === 'done' ? 'text-muted-foreground/60' : 'text-foreground/80 font-medium'}>
                 {step.label}
               </span>
@@ -824,7 +827,7 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
                       <SubAgentIndicator
                         key={`${message.id}-sa-${itemIndex}-${idx}`}
                         toolCall={toolCall as any}
-                        messageId={message.id ?? ''}
+                        messageId={toolCall.id ?? `${message.id ?? 'msg'}-${index}-${itemIndex}`}
                         index={idx}
                         approval={toolCall.id ? approvalBindings?.get(toolCall.id) : undefined}
                       />
@@ -921,14 +924,14 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
                                 {(() => {
                                   const raw = toolCall.content;
                                   if (raw == null) return <p className="text-xs text-muted-foreground italic">Waiting...</p>;
-                                  const text = typeof raw === 'string' ? raw.slice(0, 2000) : JSON.stringify(raw, null, 2).slice(0, 2000);
-                                  const kind = detectArtifactKind(text);
-                                  if (kind !== 'text' && text.length > 100) {
-                                    return <ArtifactViewer content={text} title={`${toolCall.name} result`} />;
+                                  const full = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+                                  const kind = detectArtifactKind(full);
+                                  if (kind !== 'text' && full.length > 100) {
+                                    return <ArtifactViewer content={full} title={`${toolCall.name} result`} />;
                                   }
                                   return (
                                     <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono max-h-40">
-                                      {text}
+                                      {full.slice(0, 2000)}
                                     </pre>
                                   );
                                 })()}
@@ -1087,8 +1090,10 @@ export function ChatMessagesView({
   }, [rawNoResponse]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, pendingInterrupts]);
+    const box = scrollAreaRef.current;
+    if (!box) return;
+    box.scrollTop = box.scrollHeight;
+  }, [messages, pendingInterrupts, scrollAreaRef]);
 
   const showExport = Boolean(onExportMarkdown && onExportJson && messages.length > 0);
 
@@ -1155,7 +1160,11 @@ export function ChatMessagesView({
               })
               : [];
             const lastTurnMessage = turn[turn.length - 1] ?? message;
-            const copyText = getCopyableAiMessageText(lastTurnMessage.content);
+            const answerText = turn
+              .map((item) => getCopyableAiMessageText(item.content).replace(/\n\n\[AI-generated\]$/, ''))
+              .filter((text) => text.trim().length > 0)
+              .join('\n\n');
+            const copyText = answerText ? `${answerText}\n\n[AI-generated]` : '';
             const showResponseTiming =
               message.type === 'ai' &&
               lastTurnMessage === messages[lastAiMessageIndex] &&

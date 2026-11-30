@@ -819,6 +819,7 @@ export function useStreamingAPI(threadId: string) {
               }
               handleStreamActivityStatus(status);
               if (status === 'error') {
+                dispatch(updateStreamingState({ chatId: threadId, state: { isThinking: false } }));
                 return;
               }
               const partial = nextStreamingPartialForStatus(status);
@@ -851,13 +852,12 @@ export function useStreamingAPI(threadId: string) {
               } else if (!gotFullResponse && !recoveryIntervalRef.current && threadId) {
                 const pollStart = Date.now();
                 let polling = false;
-                recoveryIntervalRef.current = setInterval(async () => {
+                const myInterval = recoveryIntervalRef.current = setInterval(async () => {
                   if (polling) return;
-                  if (!recoveryIntervalRef.current || userCancelledRef.current || !threadId) return;
+                  if (recoveryIntervalRef.current !== myInterval || userCancelledRef.current || !threadId) return;
                   if (Date.now() - pollStart > RECOVERY_POLL_TIMEOUT_MS) {
-                    const id = recoveryIntervalRef.current;
                     recoveryIntervalRef.current = null;
-                    if (id) clearInterval(id);
+                    clearInterval(myInterval);
                     dispatch(updateStreamingState({
                       chatId: threadId,
                       state: {
@@ -874,11 +874,11 @@ export function useStreamingAPI(threadId: string) {
                   polling = true;
                   try {
                     const { messages: serverMsgs, interrupt, interrupts } = await getThreadStateAndInterrupt(threadId);
+                    if (recoveryIntervalRef.current !== myInterval) return;
 
                     if (interrupt) {
-                      const intervalId = recoveryIntervalRef.current;
                       recoveryIntervalRef.current = null;
-                      if (intervalId) clearInterval(intervalId);
+                      clearInterval(myInterval);
                       messagesRef.current = serverMsgs;
                       dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
                       dispatch(updateStreamingState({
@@ -891,9 +891,8 @@ export function useStreamingAPI(threadId: string) {
                       }));
                       setWasInterrupted(false);
                     } else if (serverMsgs.length > initialMessageCount && serverMsgs.length > messagesRef.current.length) {
-                      const intervalId = recoveryIntervalRef.current;
                       recoveryIntervalRef.current = null;
-                      if (intervalId) clearInterval(intervalId);
+                      clearInterval(myInterval);
                       managerRef.current?.cancel();
                       messagesRef.current = serverMsgs;
                       dispatch(updateChat({ id: threadId, updates: { messages: serverMsgs } }));
@@ -905,9 +904,10 @@ export function useStreamingAPI(threadId: string) {
                       setWasInterrupted(false);
                     }
                   } catch (caughtErr) {
+                    if (recoveryIntervalRef.current !== myInterval) return;
                     if (caughtErr instanceof Error && (caughtErr as any).status && isNonRecoverableHttpStatus((caughtErr as any).status)) {
-                      if (recoveryIntervalRef.current) clearInterval(recoveryIntervalRef.current);
                       recoveryIntervalRef.current = null;
+                      clearInterval(myInterval);
                       lastStreamErrorRef.current = caughtErr;
                       dispatch(updateStreamingState({
                         chatId: threadId,
@@ -1219,7 +1219,12 @@ export function useStreamingAPI(threadId: string) {
             for (const item of (state.interrupts ?? []).map(enrichInterrupt)) {
               if (item.id) remaining.set(item.id, item);
             }
-          } catch { /* Keep the interrupts already delivered. */ }
+          } catch {
+            dispatch(updateStreamingState({
+              chatId: threadId,
+              state: { error: 'Could not refresh approvals. The latest pause shown may be incomplete.' },
+            }));
+          }
         }
         const unresolved = [...remaining.values()];
         pendingInterruptsRef.current = unresolved;

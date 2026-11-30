@@ -457,6 +457,10 @@ export function ChatPage({ threadId }: { threadId: string }) {
         );
       }
       if (!paused || cancelled || autoApprovalAttempts.current.has(key)) return;
+      const latest = autoApproveAllTools
+        ? chosen
+        : liveThread.current.checkAndAutoApprove(approval);
+      if (!latest.allAutoApproved || cancelled) return;
       const manager = getStreamingManager(threadId);
       const stopLiveReply = () => {
         const status = manager.getStatus();
@@ -464,7 +468,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
       };
       autoApprovalAttempts.current.add(key);
       stopLiveReply();
-      liveThread.current.resumeWithDecisions(chosen.decisions, interruptId).catch((err: unknown) => {
+      liveThread.current.resumeWithDecisions(latest.decisions, interruptId).catch((err: unknown) => {
         console.error('Auto-approve resume failed:', err);
       });
     })();

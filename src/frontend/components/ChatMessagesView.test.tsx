@@ -12,9 +12,6 @@ import toastsReducer from '../redux/slices/toasts';
 import userSettingsReducer from '../redux/slices/userSettings';
 import projectsReducer from '../redux/slices/projects';
 
-// jsdom does not implement scrollIntoView
-Element.prototype.scrollIntoView = vi.fn();
-
 // ── Store factory ─────────────────────────────────────────────────────────────
 
 function makeStore() {
@@ -63,13 +60,15 @@ describe('ChatMessagesView — thoughts', () => {
       type: 'ai',
       id: 'ai-1',
       content: 'Answer',
-      thinking: '![x](https://evil.test/a.png)',
+      thinking: 'See this ![x](https://evil.test/a.png)',
     } as unknown as Message;
     const { container } = render(
       <Provider store={store}>
         <ChatMessagesView {...makeBaseProps({ messages: [HUMAN_MESSAGE, message] })} />
       </Provider>,
     );
+    fireEvent.click(screen.getByRole('button', { name: /Thought process/ }));
+    expect(screen.getByText(/See this/)).toBeInTheDocument();
     expect(container.querySelector('img')).toBeNull();
   });
 });
