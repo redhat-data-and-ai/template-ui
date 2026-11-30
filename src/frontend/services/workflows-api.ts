@@ -3,8 +3,27 @@ export interface CreateWorkflowInput {
   prompt: string;
   cron: string;
   service_account: string;
+  description?: string;
   timeout_minutes?: number;
   retries?: number;
+  notification?: NotificationConfig;
+}
+
+export interface NotificationConfig {
+  on_success?: boolean;
+  on_failure?: boolean;
+  on_timeout?: boolean;
+  on_approval?: boolean;
+  email_enabled?: boolean;
+  email_recipients?: string;
+  email_smtp_host?: string;
+  email_smtp_port?: string;
+  email_from?: string;
+  slack_enabled?: boolean;
+  slack_webhook_url?: string;
+  slack_channel?: string;
+  slack_bot_token?: string;
+  in_app_enabled?: boolean;
 }
 
 export interface WorkflowSummary {
@@ -30,22 +49,27 @@ const BASE = '/api/workflows';
 async function wfFetch(path: string, init?: RequestInit): Promise<Response> {
   const method = init?.method?.toUpperCase() || 'GET';
   const needsContentType = method !== 'GET' && method !== 'HEAD' && method !== 'DELETE';
-  const headers: Record<string, string> = { ...init?.headers as Record<string, string> };
+  const headers: Record<string, string> = { ...(init?.headers as Record<string, string>) };
   if (needsContentType) {
     headers['Content-Type'] = 'application/json';
   }
   return fetch(path, { ...init, headers });
 }
 
-export async function listWorkflows(): Promise<WorkflowSummary[]> {
-  try {
-    const res = await wfFetch(BASE);
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : [];
-  } catch {
-    return [];
+async function checkToolError(res: Response, fallback: string): Promise<void> {
+  const body = await res.json().catch(() => ({}));
+  if (body.status === 'error') {
+    throw new Error(body.message || fallback);
   }
+}
+
+export async function listWorkflows(): Promise<WorkflowSummary[]> {
+  const res = await wfFetch(BASE);
+  if (!res.ok) {
+    throw new Error(`Failed to load workflows (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  return Array.isArray(data) ? data : [];
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<{ id: string; status: string }> {
@@ -69,19 +93,18 @@ export interface WorkflowDetail {
   paused: boolean;
 }
 
-export async function getWorkflow(id: string): Promise<WorkflowDetail | null> {
-  try {
-    const res = await wfFetch(`${BASE}/${id}`);
-    if (!res.ok) return null;
-    return res.json();
-  } catch {
-    return null;
+export async function getWorkflow(id: string): Promise<WorkflowDetail> {
+  const res = await wfFetch(`${BASE}/${id}`);
+  if (!res.ok) {
+    throw new Error(`Failed to load workflow details (HTTP ${res.status})`);
   }
+  return res.json();
 }
 
 export async function updateWorkflow(id: string, updates: {
   prompt?: string; cron?: string; service_account?: string;
-  timeout_minutes?: number; retries?: number;
+  description?: string; timeout_minutes?: number; retries?: number;
+  notification?: NotificationConfig;
 }): Promise<void> {
   const res = await wfFetch(`${BASE}/${id}`, { method: 'PUT', body: JSON.stringify(updates) });
   if (!res.ok) {
@@ -96,6 +119,7 @@ export async function deleteWorkflow(id: string): Promise<void> {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to delete workflow');
   }
+  await checkToolError(res, 'Failed to delete workflow');
 }
 
 export async function triggerWorkflow(id: string): Promise<void> {
@@ -104,6 +128,7 @@ export async function triggerWorkflow(id: string): Promise<void> {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to trigger workflow');
   }
+  await checkToolError(res, 'Failed to trigger workflow');
 }
 
 export async function pauseWorkflow(id: string): Promise<void> {
@@ -112,6 +137,7 @@ export async function pauseWorkflow(id: string): Promise<void> {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to pause workflow');
   }
+  await checkToolError(res, 'Failed to pause workflow');
 }
 
 export async function resumeWorkflow(id: string): Promise<void> {
@@ -120,14 +146,13 @@ export async function resumeWorkflow(id: string): Promise<void> {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to resume workflow');
   }
+  await checkToolError(res, 'Failed to resume workflow');
 }
 
 export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
-  try {
-    const res = await wfFetch(`${BASE}/${id}/runs`);
-    if (!res.ok) return [];
-    return res.json();
-  } catch {
-    return [];
+  const res = await wfFetch(`${BASE}/${id}/runs`);
+  if (!res.ok) {
+    throw new Error(`Failed to load workflow runs (HTTP ${res.status})`);
   }
+  return res.json();
 }
