@@ -8,7 +8,7 @@ on:
       - 'package-lock.json'
       - 'Containerfile'
   pull_request:
-    branches: [main, deep-agent]
+    branches: [main, deep-agent, temporal-dev]
     paths:
       - 'package.json'
       - 'package-lock.json'
