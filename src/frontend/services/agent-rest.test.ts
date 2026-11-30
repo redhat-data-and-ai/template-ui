@@ -44,6 +44,9 @@ describe('agent-rest', () => {
         messages: [],
         updatedAt: '2024-01-01',
         project_id: 'p1',
+        source: null,
+        workflow_name: null,
+        workflow_status: null,
       });
       expect(result[1].project_id).toBeNull();
     });
