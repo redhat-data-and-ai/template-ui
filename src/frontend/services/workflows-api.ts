@@ -166,9 +166,14 @@ export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
 }
 
 export async function getWorkflowQuota(): Promise<WorkflowQuota> {
-  const res = await wfFetch(`${BASE}/quota`);
-  if (!res.ok) {
-    return { used: 0, limit: 0, remaining: -1, can_create: true };
+  const unlimited: WorkflowQuota = { used: 0, limit: 0, remaining: -1, can_create: true };
+  try {
+    const res = await wfFetch(`${BASE}/quota`);
+    if (!res.ok) {
+      return unlimited;
+    }
+    return await res.json();
+  } catch {
+    return unlimited;
   }
-  return res.json();
 }
