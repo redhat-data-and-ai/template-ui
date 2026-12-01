@@ -120,17 +120,19 @@ function SidebarComponent({
   );
 
   const workflowChatsByName = useMemo(() => {
-    const map: Record<string, SidebarChatItem[]> = {};
+    const map = new Map<string, SidebarChatItem[]>();
     for (const chat of workflowChats) {
       if (chat.workflow_name) {
-        (map[chat.workflow_name] ??= []).push(chat);
+        const existing = map.get(chat.workflow_name) ?? [];
+        existing.push(chat);
+        map.set(chat.workflow_name, existing);
       }
     }
     return map;
   }, [workflowChats]);
 
   const workflowNames = useMemo(
-    () => Object.keys(workflowChatsByName).sort(),
+    () => [...workflowChatsByName.keys()].sort(),
     [workflowChatsByName],
   );
 
@@ -138,7 +140,7 @@ function SidebarComponent({
 
   const isWorkflowExpanded = (name: string) => {
     if (expandedWorkflows[name] !== undefined) return expandedWorkflows[name];
-    const chats = workflowChatsByName[name] ?? [];
+    const chats = workflowChatsByName.get(name) ?? [];
     return chats.some((c) => c.id === currentChatId);
   };
 
@@ -183,8 +185,9 @@ function SidebarComponent({
   const renderWorkflowRunRow = (chat: SidebarChatItem) => {
     const isActive = currentChatId === chat.id;
     const isFailed = chat.workflow_status === 'failed';
-    const statusIcon = isFailed ? '✗' : '✓';
-    const statusColor = isFailed ? 'text-red-400' : 'text-green-400';
+    const isSuccess = chat.workflow_status === 'success';
+    const statusIcon = isFailed ? '✗' : isSuccess ? '✓' : '●';
+    const statusColor = isFailed ? 'text-red-400' : isSuccess ? 'text-green-400' : 'text-muted-foreground';
     return (
       <li
         key={chat.id}
@@ -553,7 +556,7 @@ function SidebarComponent({
           <ul className="px-1.5 space-y-0.5 list-none mb-2" aria-label="Workflow runs">
             {workflowNames.map((name) => {
               const expanded = isWorkflowExpanded(name);
-              const wfChats = workflowChatsByName[name] ?? [];
+              const wfChats = workflowChatsByName.get(name) ?? [];
               return (
                 <li key={`wf-${name}`}>
                   <div className="rounded-lg transition-colors">
