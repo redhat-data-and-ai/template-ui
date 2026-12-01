@@ -26,15 +26,48 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function stripClosedThinkingTags(
+  text: string,
+  tags: readonly ('think' | 'thinking' | 'redacted_thinking')[],
+  onThinking?: (inner: string) => void,
+): string {
+  const opening = new RegExp(`<(${tags.join('|')})>`, 'gi');
+  const closingByTag = new Map<string, RegExp>(
+    tags.map((tag) => [tag, new RegExp(`</${tag}>`, 'gi')]),
+  );
+  const visible: string[] = [];
+  let cursor = 0;
+  let open: RegExpExecArray | null;
+  while ((open = opening.exec(text)) !== null) {
+    const tag = open[1].toLowerCase();
+    const closing = closingByTag.get(tag);
+    if (!closing) continue;
+
+    const innerStart = opening.lastIndex;
+    closing.lastIndex = innerStart;
+    const close = closing.exec(text);
+    if (!close) {
+      // There is no closer in the remaining text. Never rescan it for this tag.
+      closingByTag.delete(tag);
+      continue;
+    }
+
+    visible.push(text.slice(cursor, open.index));
+    onThinking?.(text.slice(innerStart, close.index));
+    cursor = closing.lastIndex;
+    opening.lastIndex = cursor;
+  }
+  if (cursor === 0) return text;
+  visible.push(text.slice(cursor));
+  return visible.join('');
+}
+
 function splitTaggedText(text: string): MessageParts {
   const thinkingParts: string[] = [];
-  const pattern = /<thinking>([\s\S]*?)<\/thinking>|<think>([\s\S]*?)<\/think>/gi;
-  let answer = text.replace(pattern, (_full, thinkingInner?: string, thinkInner?: string) => {
-    const inner = thinkingInner ?? thinkInner;
+  let answer = stripClosedThinkingTags(text, ['thinking', 'think'], (inner) => {
     if (inner) thinkingParts.push(inner);
-    return '';
   });
-  answer = answer.replace(/<redacted_thinking>[\s\S]*?<\/redacted_thinking>/gi, '');
+  answer = stripClosedThinkingTags(answer, ['redacted_thinking']);
   const redactedOpen = answer.search(/<redacted_thinking/i);
   if (redactedOpen !== -1) {
     answer = answer.slice(0, redactedOpen);
