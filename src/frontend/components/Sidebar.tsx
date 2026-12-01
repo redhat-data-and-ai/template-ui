@@ -136,19 +136,21 @@ function SidebarComponent({
     [workflowChatsByName],
   );
 
-  const [expandedWorkflows, setExpandedWorkflows] = useState<Record<string, boolean>>({});
+  const [expandedWorkflows, setExpandedWorkflows] = useState<Map<string, boolean>>(new Map());
 
   const isWorkflowExpanded = (name: string) => {
-    if (expandedWorkflows[name] !== undefined) return expandedWorkflows[name];
+    const explicit = expandedWorkflows.get(name);
+    if (explicit !== undefined) return explicit;
     const chats = workflowChatsByName.get(name) ?? [];
     return chats.some((c) => c.id === currentChatId);
   };
 
   const toggleWorkflow = (name: string) => {
-    setExpandedWorkflows((prev) => ({
-      ...prev,
-      [name]: !isWorkflowExpanded(name),
-    }));
+    setExpandedWorkflows((prev) => {
+      const next = new Map(prev);
+      next.set(name, !isWorkflowExpanded(name));
+      return next;
+    });
   };
 
   const workflowChatIds = useMemo(
@@ -209,6 +211,14 @@ function SidebarComponent({
             <span className={cn('text-xs font-bold', statusColor)}>{statusIcon}</span>
             <span className="truncate text-xs">{formatRunTime(chat.timestamp)}</span>
           </span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onDeleteChat(chat.id); }}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
+          aria-label={`Delete workflow run ${formatRunTime(chat.timestamp)}`}
+        >
+          <Trash2 className="w-3 h-3" />
         </button>
       </li>
     );
