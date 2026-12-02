@@ -33,7 +33,7 @@ import { TodoStrip } from "./TodoStrip";
 import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButtons";
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
-import { splitMessageParts } from "../../server/message-parts";
+import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 
 function extractMessageText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -55,15 +55,9 @@ function extractMessageText(content: unknown): string {
 function stripThinkingFromPlainText(text: string): { thinking: string; display: string } {
   const thinkingParts: string[] = [];
   let display = text;
-  const patterns: RegExp[] = [
-    /<think>([\s\S]*?)<\/think>/gi,
-    /<redacted_thinking>([\s\S]*?)<\/redacted_thinking>/gi,
-    /<thinking>([\s\S]*?)<\/thinking>/gi,
-  ];
-  for (const re of patterns) {
-    display = display.replace(re, (_full, inner: string) => {
-      thinkingParts.push(String(inner).trim());
-      return '';
+  for (const tag of ['think', 'redacted_thinking', 'thinking'] as const) {
+    display = stripClosedThinkingTags(display, [tag], (inner) => {
+      thinkingParts.push(inner.trim());
     });
   }
   return {
