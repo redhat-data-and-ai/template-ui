@@ -5,7 +5,7 @@
  * OAuth tokens stay server-side. Safe for multi-pod: each call is request-scoped.
  */
 
-import { authenticatedFetch } from './authenticated-fetch';
+import { authenticatedFetch, parseRetryAfterSeconds } from './authenticated-fetch';
 import { buildAgentApiUrl } from '../lib/app-paths';
 
 export interface McpAppsCallToolResult {
@@ -49,24 +49,62 @@ export interface McpAppsToolsListResult {
   [key: string]: unknown;
 }
 
-function mcpAppsPath(mcpName: string, suffix: string): string {
-  return `/mcp/${encodeURIComponent(mcpName)}${suffix}`;
-}
+const pendingReads = new Map<string, Promise<unknown>>();
+const cooldowns = new Map<string, number>();
 
 async function postMcpAppsJson<T>(
-  path: string,
+  server: string,
+  operation: 'resources/list' | 'resources/templates/list' | 'resources/read' | 'tools/list' | 'tools/call',
   body: Record<string, unknown>,
-  errorLabel: string,
 ): Promise<T> {
-  const response = await authenticatedFetch(buildAgentApiUrl(path), {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(text || `${errorLabel} failed (${response.status})`);
+  const retryAt = cooldowns.get(server);
+  if (retryAt !== undefined) {
+    const remaining = Math.ceil((retryAt - Date.now()) / 1000);
+    if (remaining > 0) throw new Error(`MCP server is busy. Try again in ${remaining}s.`);
+    cooldowns.delete(server);
   }
-  return (await response.json()) as T;
+
+  const requestBody = JSON.stringify(body);
+  const path = `/mcp/${encodeURIComponent(server)}/${operation}`;
+  const key = JSON.stringify([path, requestBody]);
+  const isRead = operation !== 'tools/call';
+  const pending = pendingReads.get(key);
+  if (isRead && pending) return pending as Promise<T>;
+
+  const backOff = (milliseconds: number) => {
+    const deadline = Date.now() + milliseconds;
+    cooldowns.set(server, Math.max(deadline, cooldowns.get(server) ?? 0));
+  };
+  const request = (async (): Promise<T> => {
+    let response: Response;
+    try {
+      response = await authenticatedFetch(buildAgentApiUrl(path), {
+        method: 'POST',
+        body: requestBody,
+      });
+    } catch (err) {
+      // authenticatedFetch handles HTTP 429 and exposes its retry delay.
+      const retryMs = (err as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+      if (typeof retryMs === 'number') backOff(retryMs);
+      throw err;
+    }
+    if (response.status === 503) {
+      backOff(parseRetryAfterSeconds(response.headers.get('Retry-After')) * 1000);
+    }
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(text || `${operation} failed (${response.status})`);
+    }
+    return (await response.json()) as T;
+  })();
+
+  if (!isRead) return request;
+  pendingReads.set(key, request);
+  try {
+    return await request;
+  } finally {
+    pendingReads.delete(key);
+  }
 }
 
 /**
@@ -77,9 +115,8 @@ export async function listMcpAppResources(
   cursor?: string,
 ): Promise<McpAppsResourceListResult> {
   return postMcpAppsJson(
-    mcpAppsPath(mcpName, '/resources/list'),
+    mcpName, 'resources/list',
     cursor !== undefined ? { cursor } : {},
-    'resources/list',
   );
 }
 
@@ -91,9 +128,8 @@ export async function listMcpAppResourceTemplates(
   cursor?: string,
 ): Promise<McpAppsResourceTemplatesListResult> {
   return postMcpAppsJson(
-    mcpAppsPath(mcpName, '/resources/templates/list'),
+    mcpName, 'resources/templates/list',
     cursor !== undefined ? { cursor } : {},
-    'resources/templates/list',
   );
 }
 
@@ -107,7 +143,7 @@ export async function readMcpAppResource(
   if (!uri || typeof uri !== 'string') {
     throw new Error('uri is required');
   }
-  return postMcpAppsJson(mcpAppsPath(mcpName, '/resources/read'), { uri }, 'resources/read');
+  return postMcpAppsJson(mcpName, 'resources/read', { uri });
 }
 
 /**
@@ -118,9 +154,8 @@ export async function listMcpAppTools(
   cursor?: string,
 ): Promise<McpAppsToolsListResult> {
   return postMcpAppsJson(
-    mcpAppsPath(mcpName, '/tools/list'),
+    mcpName, 'tools/list',
     cursor !== undefined ? { cursor } : {},
-    'tools/list',
   );
 }
 
@@ -133,8 +168,7 @@ export async function callMcpAppTool(
   args: Record<string, unknown> = {},
 ): Promise<McpAppsCallToolResult> {
   return postMcpAppsJson(
-    mcpAppsPath(mcpName, '/tools/call'),
+    mcpName, 'tools/call',
     { name, arguments: args },
-    'tools/call',
   );
 }

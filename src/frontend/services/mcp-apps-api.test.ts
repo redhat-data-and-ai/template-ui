@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./authenticated-fetch', () => ({
+vi.mock('./authenticated-fetch', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./authenticated-fetch')>(),
   authenticatedFetch: vi.fn(),
 }));
 
@@ -20,6 +21,31 @@ import {
 describe('mcp-apps-api', () => {
   beforeEach(() => {
     vi.mocked(authenticatedFetch).mockReset();
+  });
+
+  it('shares concurrent identical reads', async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(Response.json({ contents: [] }));
+    await Promise.all([
+      readMcpAppResource('charts', 'ui://chart'),
+      readMcpAppResource('charts', 'ui://chart'),
+    ]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('honors a 503 cooldown across operations on the same server', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(authenticatedFetch)
+        .mockResolvedValueOnce(new Response('busy', { status: 503, headers: { 'Retry-After': '30' } }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }));
+      await expect(readMcpAppResource('busy-server', 'ui://chart')).rejects.toThrow('busy');
+      await expect(listMcpAppTools('busy-server')).rejects.toThrow('30s');
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(30_000);
+      await expect(listMcpAppTools('busy-server')).resolves.toEqual({ tools: [] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('readMcpAppResource posts any resource uri to the proxy', async () => {

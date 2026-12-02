@@ -876,6 +876,10 @@ async function proxyRoutes(fastify: FastifyInstance) {
       if (contentType) {
         reply.header('Content-Type', contentType);
       }
+      const retryAfter = agentResponse.headers.get('retry-after');
+      if (retryAfter !== null) {
+        reply.header('Retry-After', retryAfter);
+      }
       return reply.send(await agentResponse.text());
     } catch (error) {
       request.log.error({ traceId, err: error }, 'Proxy error');
