@@ -49,7 +49,7 @@ export interface McpAppsToolsListResult {
   [key: string]: unknown;
 }
 
-const pendingReads = new Map<string, Promise<unknown>>();
+const pendingReads = new Map<string, Map<string, Promise<unknown>>>();
 const cooldowns = new Map<string, number>();
 
 async function postMcpAppsJson<T>(
@@ -57,19 +57,20 @@ async function postMcpAppsJson<T>(
   operation: 'resources/list' | 'resources/templates/list' | 'resources/read' | 'tools/list' | 'tools/call',
   body: Record<string, unknown>,
 ): Promise<T> {
+  const requestBody = JSON.stringify(body);
+  const path = `/mcp/${encodeURIComponent(server)}/${operation}`;
+  const key = JSON.stringify([operation, requestBody]);
+  const isRead = operation !== 'tools/call';
+  const serverReads = pendingReads.get(server);
+  const pending = isRead ? serverReads?.get(key) : undefined;
+  if (pending) return pending as Promise<T>;
+
   const retryAt = cooldowns.get(server);
   if (retryAt !== undefined) {
     const remaining = Math.ceil((retryAt - Date.now()) / 1000);
     if (remaining > 0) throw new Error(`MCP server is busy. Try again in ${remaining}s.`);
     cooldowns.delete(server);
   }
-
-  const requestBody = JSON.stringify(body);
-  const path = `/mcp/${encodeURIComponent(server)}/${operation}`;
-  const key = JSON.stringify([path, requestBody]);
-  const isRead = operation !== 'tools/call';
-  const pending = pendingReads.get(key);
-  if (isRead && pending) return pending as Promise<T>;
 
   const backOff = (milliseconds: number) => {
     const deadline = Date.now() + milliseconds;
@@ -98,12 +99,23 @@ async function postMcpAppsJson<T>(
     return (await response.json()) as T;
   })();
 
-  if (!isRead) return request;
-  pendingReads.set(key, request);
+  if (!isRead) {
+    const result = await request;
+    // Future reads must observe any changes made by this tool call.
+    pendingReads.delete(server);
+    return result;
+  }
+
+  const reads = serverReads ?? new Map<string, Promise<unknown>>();
+  reads.set(key, request);
+  pendingReads.set(server, reads);
   try {
     return await request;
   } finally {
-    pendingReads.delete(key);
+    reads.delete(key);
+    if (reads.size === 0 && pendingReads.get(server) === reads) {
+      pendingReads.delete(server);
+    }
   }
 }
 

@@ -48,6 +48,48 @@ describe('mcp-apps-api', () => {
     }
   });
 
+  it('shares a pending read during cooldown and blocks new requests', async () => {
+    const server = 'cooldown-with-pending-read';
+    const contents = { contents: [{ text: 'chart' }] };
+    let finishRead!: (response: Response) => void;
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+      .mockResolvedValueOnce(new Response('busy', { status: 503, headers: { 'Retry-After': '30' } }));
+
+    const original = readMcpAppResource(server, 'ui://chart');
+    await expect(listMcpAppTools(server)).rejects.toThrow('busy');
+    const duplicate = readMcpAppResource(server, 'ui://chart');
+    await expect(readMcpAppResource(server, 'ui://other')).rejects.toThrow('Try again');
+    finishRead(Response.json(contents));
+    await expect(Promise.all([original, duplicate])).resolves.toEqual([contents, contents]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads fresh data after a successful tool call, even while an earlier read is pending', async () => {
+    let finishOldRead!: (response: Response) => void;
+    let finishNewRead!: (response: Response) => void;
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
+      .mockResolvedValueOnce(Response.json({ content: [] }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNewRead = resolve; }));
+
+    const oldRead = readMcpAppResource('charts', 'ui://chart');
+    await callMcpAppTool('charts', 'refresh');
+    const newRead = readMcpAppResource('charts', 'ui://chart');
+    const oldData = { contents: [{ text: 'old' }] };
+    const newData = { contents: [{ text: 'new' }] };
+
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+    finishOldRead(Response.json(oldData));
+    await expect(oldRead).resolves.toEqual(oldData);
+
+    // Finishing the old read must not evict the replacement.
+    const duplicate = readMcpAppResource('charts', 'ui://chart');
+    finishNewRead(Response.json(newData));
+    await expect(Promise.all([newRead, duplicate])).resolves.toEqual([newData, newData]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+  });
+
   it('readMcpAppResource posts any resource uri to the proxy', async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       new Response(JSON.stringify({ contents: [{ text: '{"ok":true}' }] }), {
