@@ -59,6 +59,17 @@ describe('splitMessageParts', () => {
     expect(parts.answer).toBe('');
   });
 
+  it('extracts a closed tag of a different kind after an unfinished tag', () => {
+    const parts = splitMessageParts('Answer <THINK>still going <Thinking>finished</THINKING>');
+    expect(parts).toEqual({ thinking: 'finishedstill going ', answer: 'Answer ' });
+  });
+
+  it('extracts a long multiline thought and skips mixed-case redacted content', () => {
+    const thought = 'Thinking about the answer.\n'.repeat(512);
+    const parts = splitMessageParts(`Before <THINK>${thought}</think><Redacted_Thinking>secret</REDACTED_THINKING>after`);
+    expect(parts).toEqual({ thinking: thought, answer: 'Before after' });
+  });
+
   it('uses reasoning_content when the blocks have no thought', () => {
     const parts = splitMessageParts({
       content: 'The answer',
