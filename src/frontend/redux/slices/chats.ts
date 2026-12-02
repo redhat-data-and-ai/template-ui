@@ -31,6 +31,9 @@ export interface ChatItem {
   feedback: Record<string, 'up' | 'down'>;
   project_id?: string | null;
   _prevProjectId?: string | null;
+  source?: string | null;
+  workflow_name?: string | null;
+  workflow_status?: string | null;
 }
 
 export interface ChatsState {

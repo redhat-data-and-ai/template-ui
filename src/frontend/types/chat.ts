@@ -10,6 +10,9 @@ export interface ChatItem {
   historicalActivities?: Record<string, ProcessedEvent[]>;
   feedback?: Record<string, 'up' | 'down'>;
   project_id?: string | null;
+  source?: string | null;
+  workflow_name?: string | null;
+  workflow_status?: string | null;
 }
 
 export interface ChatState {
@@ -37,6 +40,9 @@ export interface SidebarChatItem {
   timestamp: Date;
   preview: string;
   project_id?: string | null;
+  source?: string | null;
+  workflow_name?: string | null;
+  workflow_status?: string | null;
 }
 
 export interface Project {
