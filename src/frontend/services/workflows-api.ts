@@ -34,6 +34,14 @@ export interface WorkflowSummary {
   next_run?: string;
   last_run?: string;
   interval_minutes?: number;
+  created_by?: string;
+}
+
+export interface WorkflowQuota {
+  used: number;
+  limit: number;
+  remaining: number;
+  can_create: boolean;
 }
 
 export interface WorkflowRun {
@@ -155,4 +163,17 @@ export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
     throw new Error(`Failed to load workflow runs (HTTP ${res.status})`);
   }
   return res.json();
+}
+
+export async function getWorkflowQuota(): Promise<WorkflowQuota> {
+  const unlimited: WorkflowQuota = { used: 0, limit: 0, remaining: -1, can_create: true };
+  try {
+    const res = await wfFetch(`${BASE}/quota`);
+    if (!res.ok) {
+      return unlimited;
+    }
+    return await res.json();
+  } catch {
+    return unlimited;
+  }
 }
