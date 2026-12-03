@@ -65,6 +65,36 @@ describe('mcp-apps-api', () => {
     expect(authenticatedFetch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { status: 429, retryAfter: '86400', seconds: 60 },
+    { status: 503, retryAfter: '86400', seconds: 60 },
+    { status: 503, retryAfter: null, seconds: 5 },
+  ])('uses a local $seconds-second cooldown for status $status with Retry-After $retryAfter', async ({
+    status, retryAfter, seconds,
+  }) => {
+    vi.useFakeTimers();
+    try {
+      const server = `cooldown-${status}-${retryAfter}`;
+      vi.mocked(authenticatedFetch)
+        .mockResolvedValueOnce(new Response(null, {
+          status,
+          headers: retryAfter === null ? {} : { 'Retry-After': retryAfter },
+        }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }));
+
+      await expect(listMcpAppTools(server)).rejects.toThrow(`Try again in ${seconds}s`);
+      await expect(listMcpAppTools('another-server')).resolves.toEqual({ tools: [] });
+      vi.advanceTimersByTime(seconds * 1000 - 1);
+      await expect(listMcpAppTools(server)).rejects.toThrow('Try again in 1s');
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1);
+      await expect(listMcpAppTools(server)).resolves.toEqual({ tools: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reads fresh data after a successful tool call, even while an earlier read is pending', async () => {
     let finishOldRead!: (response: Response) => void;
     let finishNewRead!: (response: Response) => void;
@@ -104,6 +134,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/read',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ uri: 'showcase://sample.json' }),
       },
     );
@@ -137,6 +168,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'next' }),
       },
     );
@@ -160,6 +192,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/templates/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'c1' }),
       },
     );
@@ -186,6 +219,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/tools/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'c0' }),
       },
     );
@@ -208,6 +242,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/tools/call',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ name: 'refresh_showcase', arguments: { topic: 'a' } }),
       },
     );

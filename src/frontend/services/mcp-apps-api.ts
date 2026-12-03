@@ -51,6 +51,7 @@ export interface McpAppsToolsListResult {
 
 const pendingReads = new Map<string, Map<string, Promise<unknown>>>();
 const cooldowns = new Map<string, number>();
+const MAX_COOLDOWN_SECONDS = 60;
 
 async function postMcpAppsJson<T>(
   server: string,
@@ -72,25 +73,22 @@ async function postMcpAppsJson<T>(
     cooldowns.delete(server);
   }
 
-  const backOff = (milliseconds: number) => {
-    const deadline = Date.now() + milliseconds;
-    cooldowns.set(server, Math.max(deadline, cooldowns.get(server) ?? 0));
-  };
   const request = (async (): Promise<T> => {
-    let response: Response;
-    try {
-      response = await authenticatedFetch(buildAgentApiUrl(path), {
-        method: 'POST',
-        body: requestBody,
-      });
-    } catch (err) {
-      // authenticatedFetch handles HTTP 429 and exposes its retry delay.
-      const retryMs = (err as { retryAfterMs?: unknown } | null)?.retryAfterMs;
-      if (typeof retryMs === 'number') backOff(retryMs);
-      throw err;
-    }
-    if (response.status === 503) {
-      backOff(parseRetryAfterSeconds(response.headers.get('Retry-After')) * 1000);
+    const response = await authenticatedFetch(buildAgentApiUrl(path), {
+      method: 'POST',
+      body: requestBody,
+      handleRateLimit: false,
+    });
+    if (response.status === 429 || response.status === 503) {
+      const seconds = Math.min(
+        parseRetryAfterSeconds(response.headers.get('Retry-After')),
+        MAX_COOLDOWN_SECONDS,
+      );
+      const now = Date.now();
+      const deadline = Math.max(now + seconds * 1000, cooldowns.get(server) ?? 0);
+      cooldowns.set(server, deadline);
+      const remaining = Math.ceil((deadline - now) / 1000);
+      throw new Error(`MCP server is busy. Try again in ${remaining}s.`);
     }
     if (!response.ok) {
       const text = await response.text();
