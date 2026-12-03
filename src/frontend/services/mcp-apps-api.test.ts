@@ -120,6 +120,24 @@ describe('mcp-apps-api', () => {
     expect(authenticatedFetch).toHaveBeenCalledTimes(3);
   });
 
+  it('starts a fresh read after a tool call fails while an earlier read is pending', async () => {
+    let finishOldRead!: (response: Response) => void;
+    const oldData = { contents: [{ text: 'old' }] };
+    const newData = { contents: [{ text: 'new' }] };
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
+      .mockResolvedValueOnce(new Response('tool failed', { status: 502 }))
+      .mockResolvedValueOnce(Response.json(newData));
+
+    const oldRead = readMcpAppResource('charts', 'ui://chart');
+    await expect(callMcpAppTool('charts', 'refresh')).rejects.toThrow('tool failed');
+    const newRead = readMcpAppResource('charts', 'ui://chart');
+    finishOldRead(Response.json(oldData));
+
+    await expect(Promise.all([oldRead, newRead])).resolves.toEqual([oldData, newData]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+  });
+
   it('readMcpAppResource posts any resource uri to the proxy', async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       new Response(JSON.stringify({ contents: [{ text: '{"ok":true}' }] }), {

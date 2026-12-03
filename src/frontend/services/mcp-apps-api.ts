@@ -98,10 +98,11 @@ async function postMcpAppsJson<T>(
   })();
 
   if (!isRead) {
-    const result = await request;
-    // Future reads must observe any changes made by this tool call.
-    pendingReads.delete(server);
-    return result;
+    try {
+      return await request;
+    } finally {
+      pendingReads.delete(server);
+    }
   }
 
   const reads = serverReads ?? new Map<string, Promise<unknown>>();
