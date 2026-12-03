@@ -148,6 +148,16 @@ describe('authenticated-fetch', () => {
       }
     });
 
+    it('returns a 429 without changing the global countdown when handling is disabled', async () => {
+      const cb = vi.fn();
+      setRateLimitCallback(cb);
+      const response = new Response('', { status: 429, headers: { 'Retry-After': '30' } });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+
+      await expect(authenticatedFetch('/api/test', { handleRateLimit: false })).resolves.toBe(response);
+      expect(cb).not.toHaveBeenCalled();
+    });
+
     it('returns response for successful requests', async () => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('ok', { status: 200 })));
       const resp = await authenticatedFetch('/api/test');
