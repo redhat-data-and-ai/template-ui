@@ -22,6 +22,7 @@ export interface FeaturesConfig {
   mcp_apps_enabled?: boolean;
   mcp_dcr_enabled?: boolean;
   memory_enabled: boolean;
+  temporal_support_enabled?: boolean;
 }
 
 function getConfigApiBase(): string {
