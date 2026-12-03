@@ -265,6 +265,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
   const [detail, setDetail] = useState<{
     name: string; cron: string; prompt: string; description: string;
     service_account: string; timeout_minutes: number; retries: number;
+    auto_approve?: boolean;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -280,6 +281,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
           service_account: d.service_account,
           timeout_minutes: d.timeout_minutes,
           retries: d.retries,
+          auto_approve: d.auto_approve,
         });
       })
       .catch((err) => {
@@ -424,7 +426,7 @@ export function WorkflowsPage() {
 function CreateModal({ onClose, onCreated, editMode }: {
   onClose: () => void;
   onCreated: () => void;
-  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number };
+  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean };
 }) {
   const isEdit = !!editMode;
   const [name, setName] = useState(editMode?.name || '');
@@ -434,6 +436,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [sa, setSa] = useState(editMode?.service_account || '');
   const [timeoutMin, setTimeoutMin] = useState(editMode?.timeout_minutes ?? 30);
   const [retries, setRetries] = useState(editMode?.retries ?? 3);
+  const [autoApprove, setAutoApprove] = useState(editMode?.auto_approve ?? false);
+  const [consentAccepted, setConsentAccepted] = useState(isEdit);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -484,6 +488,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
+    if (!isEdit && (!consentAccepted || !autoApprove)) { setError('Both consent and auto-approve must be accepted to create a workflow.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -505,6 +510,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
           description: description || undefined,
           timeout_minutes: timeoutMin, retries,
           notification,
+          auto_approve: autoApprove,
+          consent_accepted: consentAccepted,
         });
       }
       onCreated();
@@ -555,6 +562,51 @@ function CreateModal({ onClose, onCreated, editMode }: {
               <label htmlFor="wf-description" className="block text-sm font-medium text-foreground mb-1.5">Description</label>
               <input id="wf-description" name="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Weekly sales data analysis and trend summary" className={inputClass} />
             </div>
+
+            {/* Consent & Auto-Approve */}
+            {!isEdit && (
+              <div className="space-y-3 rounded-lg border border-border/50 p-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={consentAccepted}
+                    onChange={(e) => setConsentAccepted(e.target.checked)}
+                    className={checkboxClass + ' mt-0.5'}
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-foreground">
+                      I accept responsibility for automated execution by the Service Account <span className="text-destructive">*</span>
+                    </span>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      This workflow will run automatically on the defined schedule using the
+                      Service Account (SA) identity. I understand that the SA will execute agent
+                      actions, invoke tools, and access resources on my behalf without manual
+                      approval for each run.
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoApprove}
+                    onChange={(e) => setAutoApprove(e.target.checked)}
+                    disabled={!consentAccepted}
+                    className={checkboxClass + ' mt-0.5'}
+                  />
+                  <div>
+                    <span className={cn('text-sm font-medium', consentAccepted ? 'text-foreground' : 'text-muted-foreground')}>
+                      Auto-approve tool calls (headless mode)
+                    </span>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      When enabled, all HITL (human-in-the-loop) tool approval interrupts will be
+                      automatically approved during workflow execution. Only enable this if you trust
+                      all configured tools.
+                    </p>
+                  </div>
+                </label>
+              </div>
+            )}
 
             {/* Advanced Settings */}
             <div className="border border-border/50 rounded-lg overflow-hidden">
@@ -681,7 +733,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
           <div className="px-6 py-3 border-t border-border flex justify-end gap-2 bg-secondary/20 shrink-0">
             <button type="button" onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer">
+            <button type="submit" disabled={busy || (!isEdit && (!consentAccepted || !autoApprove))} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={!isEdit && (!consentAccepted || !autoApprove) ? 'Accept both consent and auto-approve to create workflow' : undefined}>
               {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Workflow')}
             </button>
           </div>
