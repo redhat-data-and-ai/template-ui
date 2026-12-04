@@ -8,6 +8,7 @@ import { ChatRoutePage } from './pages/ChatPage';
 import { ConsentPage } from './pages/ConsentPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
+import { ServiceAccountsPage } from './pages/ServiceAccountsPage';
 import { ProjectChatPage } from './pages/ProjectChatPage';
 import { EvalDatasetPage } from './pages/EvalDatasetPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -116,6 +117,11 @@ export default function App() {
               <Route path="/workflows" element={
                 <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
                   {isPrivilegedUser() ? <WorkflowsPage /> : <Navigate to="/" replace />}
+                </FeatureGate>
+              } />
+              <Route path="/service-accounts" element={
+                <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
+                  {isPrivilegedUser() ? <ServiceAccountsPage /> : <Navigate to="/" replace />}
                 </FeatureGate>
               } />
               <Route
