@@ -9,6 +9,8 @@ export interface CreateWorkflowInput {
   timeout_minutes?: number;
   retries?: number;
   notification?: NotificationConfig;
+  auto_approve?: boolean;
+  consent_accepted?: boolean;
 }
 
 export interface NotificationConfig {
@@ -101,6 +103,7 @@ export interface WorkflowDetail {
   service_account: string;
   timeout_minutes: number;
   retries: number;
+  auto_approve: boolean;
   paused: boolean;
 }
 
