@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@patternfly/react-core';
 import { ArrowLeft } from 'lucide-react';
@@ -13,16 +13,21 @@ export function ServiceAccountsPage() {
   const [form, setForm] = useState<{ account?: string } | null>(null);
   const [removal, setRemoval] = useState<{ account: string; workflows: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const listRequest = useRef(0);
 
   async function refresh() {
+    const request = ++listRequest.current;
     setLoading(true);
     setError('');
     try {
-      setAccounts(await listServiceAccounts());
+      const names = await listServiceAccounts();
+      if (request === listRequest.current) setAccounts(names);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load service accounts.');
+      if (request === listRequest.current) {
+        setError(err instanceof Error ? err.message : 'Unable to load service accounts.');
+      }
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
   }
 
@@ -47,6 +52,8 @@ export function ServiceAccountsPage() {
     setError('');
     try {
       await deleteServiceAccount(account);
+      listRequest.current++;
+      setLoading(false);
       setAccounts(current => current.filter(name => name !== account));
       setRemoval(null);
     } catch (err) {

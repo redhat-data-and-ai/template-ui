@@ -575,16 +575,19 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
   if (creatingAccount) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-        <div role="dialog" aria-modal="true" aria-label="Create service account" className="mx-4 w-full max-w-lg rounded-xl border border-border bg-card shadow-2xl">
-          <ServiceAccountForm onCancel={() => setCreatingAccount(false)} onSaved={account => {
-            setAccounts(current => current.includes(account) ? current : [...current, account].sort());
-            setSa(account);
-            setAccountsError('');
-            setCreatingAccount(false);
-          }} />
-        </div>
-      </div>
+      <dialog
+        aria-label="Create service account"
+        className="fixed inset-0 m-auto max-h-[85vh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+        ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
+        onClose={() => setCreatingAccount(false)}
+      >
+        <ServiceAccountForm onCancel={() => setCreatingAccount(false)} onSaved={account => {
+          setAccounts(current => current.includes(account) ? current : [...current, account].sort());
+          setSa(account);
+          setAccountsError('');
+          setCreatingAccount(false);
+        }} />
+      </dialog>
     );
   }
 
