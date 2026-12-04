@@ -115,7 +115,7 @@ export default function App() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/workflows" element={
                 <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
-                  <WorkflowsPage />
+                  {isPrivilegedUser() ? <WorkflowsPage /> : <Navigate to="/" replace />}
                 </FeatureGate>
               } />
               <Route

@@ -34,6 +34,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { logout } from '../services/logout';
+import { isPrivilegedUser } from '../lib/role-utils';
 import { cn } from '@/lib/utils';
 import type { SidebarChatItem, SidebarProject } from '../types/chat';
 import type { SubAgentInfo } from '../types/deep-agent';
@@ -545,8 +546,8 @@ function SidebarComponent({
           </ul>
         )}
 
-        {/* Workflows section — gated by FEATURE_ENABLE_TEMPORAL_SUPPORT */}
-        {workflowsEnabled && (
+        {/* Workflows section — requires FEATURE_ENABLE_TEMPORAL_SUPPORT + privileged role */}
+        {workflowsEnabled && isPrivilegedUser() && (
           <>
             <div className="shrink-0 px-3 pt-3 pb-1.5">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflows</p>
