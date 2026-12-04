@@ -83,6 +83,9 @@ async function doBind(): Promise<Client | null> {
   const connectTimeout =
     parseInt(process.env.LDAP_CONNECT_TIMEOUT || "10", 10) * 1000;
   const tlsOptions: Record<string, unknown> = {};
+  if (process.env.LDAP_TLS_VERIFY === "false") {
+    tlsOptions.rejectUnauthorized = false;
+  }
   if (process.env.LDAP_CA_CERT) {
     try {
       tlsOptions.ca = fs.readFileSync(process.env.LDAP_CA_CERT);
