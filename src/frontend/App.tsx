@@ -8,11 +8,12 @@ import { ChatRoutePage } from './pages/ChatPage';
 import { ConsentPage } from './pages/ConsentPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
+import { ServiceAccountsPage } from './pages/ServiceAccountsPage';
 import { ProjectChatPage } from './pages/ProjectChatPage';
 import { EvalDatasetPage } from './pages/EvalDatasetPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastNotifications } from './components/ToastNotifications';
-import { isPrivilegedUser } from './lib/role-utils';
+import { hasPrivilegedRole, isPrivilegedUser } from './lib/role-utils';
 import { FeatureGate } from './components/FeatureGate';
 import { useThemeSync } from './hooks/useThemeSync';
 import { loadConfig, setBranding, setFeatures } from './redux/slices/config';
@@ -116,6 +117,11 @@ export default function App() {
               <Route path="/workflows" element={
                 <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
                   {isPrivilegedUser() ? <WorkflowsPage /> : <Navigate to="/" replace />}
+                </FeatureGate>
+              } />
+              <Route path="/service-accounts" element={
+                <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
+                  {hasPrivilegedRole(window.APP_DATA?.userRole) ? <ServiceAccountsPage /> : <Navigate to="/" replace />}
                 </FeatureGate>
               } />
               <Route
