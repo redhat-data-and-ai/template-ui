@@ -3,7 +3,7 @@ import { useSelector } from 'react-redux';
 import type { RootState } from '../redux/store';
 
 interface FeatureGateProps {
-  feature: 'auth' | 'debug' | 'memory';
+  feature: 'auth' | 'debug' | 'memory' | 'workflows';
   children: ReactNode;
   fallback?: ReactNode;
 }
@@ -30,6 +30,8 @@ export function FeatureGate({ feature, children, fallback = null }: FeatureGateP
         return features.auth_enabled ?? true;
       case 'memory':
         return features.memory_enabled ?? true;
+      case 'workflows':
+        return features.temporal_support_enabled ?? false;
       case 'debug':
         return true;
       default:

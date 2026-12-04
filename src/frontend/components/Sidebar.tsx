@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../redux/store';
 import {
   Button,
   Dropdown,
@@ -32,6 +34,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { logout } from '../services/logout';
+import { isPrivilegedUser } from '../lib/role-utils';
 import { cn } from '@/lib/utils';
 import type { SidebarChatItem, SidebarProject } from '../types/chat';
 import type { SubAgentInfo } from '../types/deep-agent';
@@ -81,6 +84,7 @@ function SidebarComponent({
   const navigate = useNavigate();
   const location = useLocation();
   const agentHealth = useAgentHealth();
+  const workflowsEnabled = useSelector((state: RootState) => state.config.features?.temporal_support_enabled ?? false);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingChat, setEditingChat] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -542,25 +546,29 @@ function SidebarComponent({
           </ul>
         )}
 
-        {/* Workflows section */}
-        <div className="shrink-0 px-3 pt-3 pb-1.5">
-          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflows</p>
-        </div>
-        <div className="px-1.5 mb-2">
-          <button
-            type="button"
-            onClick={() => navigate('/workflows')}
-            className={cn(
-              'w-full text-left text-sm px-2.5 py-2 rounded-lg flex items-center gap-2 transition-colors',
-              location.pathname === '/workflows'
-                ? 'bg-secondary text-foreground'
-                : 'text-foreground/70 hover:text-foreground hover:bg-secondary/50',
-            )}
-          >
-            <Workflow className="w-4 h-4 shrink-0" />
-            <span>Manage Workflows</span>
-          </button>
-        </div>
+        {/* Workflows section — requires FEATURE_ENABLE_TEMPORAL_SUPPORT + privileged role */}
+        {workflowsEnabled && isPrivilegedUser() && (
+          <>
+            <div className="shrink-0 px-3 pt-3 pb-1.5">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflows</p>
+            </div>
+            <div className="px-1.5 mb-2">
+              <button
+                type="button"
+                onClick={() => navigate('/workflows')}
+                className={cn(
+                  'w-full text-left text-sm px-2.5 py-2 rounded-lg flex items-center gap-2 transition-colors',
+                  location.pathname === '/workflows'
+                    ? 'bg-secondary text-foreground'
+                    : 'text-foreground/70 hover:text-foreground hover:bg-secondary/50',
+                )}
+              >
+                <Workflow className="w-4 h-4 shrink-0" />
+                <span>Manage Workflows</span>
+              </button>
+            </div>
+          </>
+        )}
 
         {workflowNames.length > 0 && (
           <ul className="px-1.5 space-y-0.5 list-none mb-2" aria-label="Workflow runs">

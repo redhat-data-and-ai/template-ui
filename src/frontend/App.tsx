@@ -13,6 +13,7 @@ import { EvalDatasetPage } from './pages/EvalDatasetPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastNotifications } from './components/ToastNotifications';
 import { isPrivilegedUser } from './lib/role-utils';
+import { FeatureGate } from './components/FeatureGate';
 import { useThemeSync } from './hooks/useThemeSync';
 import { loadConfig, setBranding, setFeatures } from './redux/slices/config';
 import { setConfigDefaults } from './redux/slices/userSettings';
@@ -112,7 +113,11 @@ export default function App() {
               <Route path="/chat/:threadId" element={<ChatRoutePage />} />
               <Route path="/project/:projectId" element={<ProjectChatPage />} />
               <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/workflows" element={<WorkflowsPage />} />
+              <Route path="/workflows" element={
+                <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
+                  {isPrivilegedUser() ? <WorkflowsPage /> : <Navigate to="/" replace />}
+                </FeatureGate>
+              } />
               <Route
                 path="/eval/dataset"
                 element={isPrivilegedUser() ? <EvalDatasetPage /> : <Navigate to="/" replace />}
