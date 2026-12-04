@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ServiceAccountForm } from '../components/ServiceAccountForm';
-import { hasPrivilegedRole } from '../lib/role-utils';
+import { isPrivilegedUser } from '../lib/role-utils';
 import { listServiceAccounts } from '../services/service-accounts-api';
 import {
   listWorkflows,
@@ -377,7 +377,7 @@ export function WorkflowsPage() {
             </h1>
           </div>
           <div className="flex items-center gap-2">
-            {hasPrivilegedRole(window.APP_DATA?.userRole) && (
+            {isPrivilegedUser() && (
               <Link to="/service-accounts" className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-foreground! no-underline! hover:bg-secondary/50">
                 Service Accounts
               </Link>
@@ -633,7 +633,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
                   <option value="">{loadingAccounts ? 'Loading accounts…' : 'Select a service account'}</option>
                   {accounts.map(account => <option key={account} value={account}>{account}</option>)}
                 </select>
-                {hasPrivilegedRole(window.APP_DATA?.userRole) && <Button type="button" variant="secondary" onClick={() => setCreatingAccount(true)} isDisabled={loadingAccounts}>Create new</Button>}
+                {isPrivilegedUser() && <Button type="button" variant="secondary" onClick={() => setCreatingAccount(true)} isDisabled={loadingAccounts}>Create new</Button>}
               </div>
               {accountsError && <p role="alert" className="mt-1 text-xs text-destructive">{accountsError}</p>}
               {!loadingAccounts && !accountsError && accounts.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Create a service account to schedule this workflow.</p>}

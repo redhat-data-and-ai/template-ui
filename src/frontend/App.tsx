@@ -13,7 +13,7 @@ import { ProjectChatPage } from './pages/ProjectChatPage';
 import { EvalDatasetPage } from './pages/EvalDatasetPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastNotifications } from './components/ToastNotifications';
-import { hasPrivilegedRole, isPrivilegedUser } from './lib/role-utils';
+import { isPrivilegedUser } from './lib/role-utils';
 import { FeatureGate } from './components/FeatureGate';
 import { useThemeSync } from './hooks/useThemeSync';
 import { loadConfig, setBranding, setFeatures } from './redux/slices/config';
@@ -121,7 +121,7 @@ export default function App() {
               } />
               <Route path="/service-accounts" element={
                 <FeatureGate feature="workflows" fallback={<Navigate to="/" replace />}>
-                  {hasPrivilegedRole(window.APP_DATA?.userRole) ? <ServiceAccountsPage /> : <Navigate to="/" replace />}
+                  {isPrivilegedUser() ? <ServiceAccountsPage /> : <Navigate to="/" replace />}
                 </FeatureGate>
               } />
               <Route
