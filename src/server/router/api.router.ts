@@ -3,6 +3,7 @@ import { handleHistoryGet, handleStreamPost } from "../controllers/v1/agent.js";
 import { getSettings } from "../utils/settings.js";
 import authCheckPlugin from "../plugins/auth-check.plugin.js";
 import { toClientUserData } from "../utils/session-identity.js";
+import { serviceAccountRoutes } from "./service-accounts.router.js";
 
 interface StreamRequest {
   message: string;
@@ -118,6 +119,7 @@ async function apiRoutes(fastify: FastifyInstance) {
   // Protected routes — auth required
   await fastify.register(async (protectedRoutes) => {
     await protectedRoutes.register(authCheckPlugin);
+    await protectedRoutes.register(serviceAccountRoutes);
 
     protectedRoutes.post("/v1/stream", async (request: FastifyRequest<{ Body: StreamRequest }>, reply: FastifyReply) => {
       return handleStreamPost(protectedRoutes, request, reply);

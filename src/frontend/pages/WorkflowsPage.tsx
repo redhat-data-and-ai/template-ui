@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@patternfly/react-core';
 import {
   ArrowLeft, Workflow, Plus, Play, Pause, Trash2, RefreshCw, Clock,
   ChevronDown, ChevronRight, CheckCircle2, XCircle, AlertCircle, Bell, Pencil,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ServiceAccountForm } from '../components/ServiceAccountForm';
+import { isPrivilegedUser } from '../lib/role-utils';
+import { listServiceAccounts } from '../services/service-accounts-api';
 import {
   listWorkflows,
   getWorkflow,
@@ -79,7 +82,7 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
     } finally {
       if (seq === runSeqRef.current) setLoadingRuns(false);
     }
-  }, [wf.id]);
+  }, [wf.name]);
 
   const toggleExpand = async () => {
     if (!expanded) {
@@ -290,7 +293,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
         setFetchError(err instanceof Error ? err.message : 'Failed to load workflow details');
       })
       .finally(() => setLoading(false));
-  }, [wf.id]);
+  }, [wf.name]);
 
   if (loading) {
     return (
@@ -376,6 +379,11 @@ export function WorkflowsPage() {
             </h1>
           </div>
           <div className="flex items-center gap-2">
+            {isPrivilegedUser() && (
+              <Link to="/service-accounts" className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-foreground! no-underline! hover:bg-secondary/50">
+                Service Accounts
+              </Link>
+            )}
             <Button variant="plain" size="sm" onClick={refresh} aria-label="Refresh" className="!p-1.5">
               <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} aria-hidden="true" />
             </Button>
@@ -468,10 +476,15 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [prompt, setPrompt] = useState(editMode?.prompt || '');
   const [cron, setCron] = useState(editMode?.cron || '');
   const [sa, setSa] = useState(editMode?.service_account || '');
+  const [accounts, setAccounts] = useState<string[]>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(true);
+  const [accountsError, setAccountsError] = useState('');
+  const [creatingAccount, setCreatingAccount] = useState(false);
   const [timeoutMin, setTimeoutMin] = useState(editMode?.timeout_minutes ?? 30);
   const [retries, setRetries] = useState(editMode?.retries ?? 3);
   const [autoApprove, setAutoApprove] = useState(editMode?.auto_approve ?? false);
   const [consentAccepted, setConsentAccepted] = useState(isEdit);
+  const needsApproval = !isEdit && (!consentAccepted || !autoApprove);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -492,6 +505,15 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    listServiceAccounts()
+      .then(names => { if (current) setAccounts(names); })
+      .catch(err => { if (current) setAccountsError(err instanceof Error ? err.message : 'Unable to load service accounts.'); })
+      .finally(() => { if (current) setLoadingAccounts(false); });
+    return () => { current = false; };
+  }, []);
 
   const buildNotificationConfig = (): NotificationConfig => ({
     on_success: notifySuccess,
@@ -516,18 +538,18 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
-    if (!isEdit && (!consentAccepted || !autoApprove)) { setError('Both consent and auto-approve must be accepted to create a workflow.'); return; }
+    if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
+    if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a workflow.'); return; }
     setBusy(true);
     setError('');
     try {
       const notification = buildNotificationConfig();
       if (isEdit) {
-        const id = editMode!.name;
-        await updateWorkflow(id, {
+        await updateWorkflow(name, {
           prompt: prompt || undefined,
           cron: cron || undefined,
           description: description || undefined,
-          service_account: sa || undefined,
+          service_account: sa,
           timeout_minutes: timeoutMin,
           retries,
           notification,
@@ -552,6 +574,24 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
   const inputClass = "w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40";
   const checkboxClass = "w-4 h-4 rounded border-border bg-background text-primary focus:ring-primary/40 accent-primary";
+
+  if (creatingAccount) {
+    return (
+      <dialog
+        aria-label="Create service account"
+        className="fixed inset-0 m-auto max-h-[85vh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+        ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
+        onClose={() => setCreatingAccount(false)}
+      >
+        <ServiceAccountForm onCancel={() => setCreatingAccount(false)} onSaved={account => {
+          setAccounts(current => current.includes(account) ? current : [...current, account].sort());
+          setSa(account);
+          setAccountsError('');
+          setCreatingAccount(false);
+        }} />
+      </dialog>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
@@ -589,6 +629,19 @@ function CreateModal({ onClose, onCreated, editMode }: {
             <div>
               <label htmlFor="wf-description" className="block text-sm font-medium text-foreground mb-1.5">Description</label>
               <input id="wf-description" name="description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Weekly sales data analysis and trend summary" className={inputClass} />
+            </div>
+
+            <div>
+              <label htmlFor="wf-sa" className="block text-sm font-medium text-foreground mb-1.5">Service Account <span className="text-destructive">*</span></label>
+              <div className="flex items-center gap-2">
+                <select id="wf-sa" value={accounts.includes(sa) ? sa : ''} onChange={(e) => setSa(e.target.value)} disabled={loadingAccounts} className={inputClass}>
+                  <option value="">{loadingAccounts ? 'Loading accounts…' : 'Select a service account'}</option>
+                  {accounts.map(account => <option key={account} value={account}>{account}</option>)}
+                </select>
+                {isPrivilegedUser() && <Button type="button" variant="secondary" onClick={() => setCreatingAccount(true)} isDisabled={loadingAccounts}>Create new</Button>}
+              </div>
+              {accountsError && <p role="alert" className="mt-1 text-xs text-destructive">{accountsError}</p>}
+              {!loadingAccounts && !accountsError && accounts.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Create a service account to schedule this workflow.</p>}
             </div>
 
             {/* Consent & Auto-Approve */}
@@ -658,10 +711,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       <label htmlFor="wf-retries" className="block text-xs font-medium text-foreground mb-1">Retries</label>
                       <input id="wf-retries" name="retries" type="number" value={retries} onChange={(e) => setRetries(parseNumber(e.target.value, 3))} min={0} max={10} className={inputClass} />
                     </div>
-                  </div>
-                  <div>
-                    <label htmlFor="wf-sa" className="block text-xs font-medium text-foreground mb-1">Service Account</label>
-                    <input id="wf-sa" name="service_account" value={sa} onChange={(e) => setSa(e.target.value)} placeholder="sa-weekly-report" className={inputClass} />
                   </div>
                 </div>
               )}
@@ -751,7 +800,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
           <div className="px-6 py-3 border-t border-border flex justify-end gap-2 bg-secondary/20 shrink-0">
             <button type="button" onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy || (!isEdit && (!consentAccepted || !autoApprove))} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={!isEdit && (!consentAccepted || !autoApprove) ? 'Accept both consent and auto-approve to create workflow' : undefined}>
+            <button type="submit" disabled={busy || !accounts.includes(sa) || needsApproval} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={needsApproval ? 'Accept both consent and auto-approve to create workflow' : undefined}>
               {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Workflow')}
             </button>
           </div>

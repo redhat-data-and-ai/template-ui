@@ -1,0 +1,127 @@
+import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ServiceAccountsPage } from './ServiceAccountsPage';
+import { WorkflowsPage } from './WorkflowsPage';
+
+const accountsPath = '/api/schedules/service-accounts';
+const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  if (!showModal) Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  window.APP_DATA.userRole = null;
+});
+
+describe('workflow service accounts', () => {
+  it('registers a new account in the workflow form without losing the draft', async () => {
+    if (!showModal) {
+      Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+        configurable: true,
+        value(this: HTMLDialogElement) { this.open = true; },
+      });
+    }
+    window.APP_DATA.userRole = 'builders';
+    const api = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (url === '/api/workflows/quota') return Response.json({ used: 0, limit: 2, remaining: 2, can_create: true });
+      if (url === accountsPath && options?.method === 'POST') return Response.json({ sa_name: 'report-user' }, { status: 201 });
+      if (options?.method === 'POST') return Response.json({}, { status: 201 });
+      return Response.json([]);
+    });
+    vi.stubGlobal('fetch', api);
+    const user = userEvent.setup();
+    render(<MemoryRouter><WorkflowsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Create your first workflow' }));
+    await user.type(screen.getByLabelText(/Workflow Name/), 'report');
+    await user.type(screen.getByLabelText(/Prompt/), 'Write a report');
+    await user.type(screen.getByLabelText(/Cron Schedule/), '0 9 * * *');
+    await user.click(await screen.findByRole('button', { name: 'Create new' }));
+    expect(screen.getByRole('dialog', { name: 'Create service account' })).toHaveAttribute('open');
+    expect(screen.queryByLabelText(/^Account name$/)).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Service account username'), 'report-user');
+    await user.type(screen.getByLabelText('Service account password'), 'fixture-password');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByRole('combobox', { name: /Service Account/ })).toHaveValue('report-user');
+    expect(screen.getByLabelText(/Prompt/)).toHaveValue('Write a report');
+    const submit = screen.getByRole('button', { name: 'Create Workflow' });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /I accept responsibility/ }));
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /Auto-approve tool calls/ }));
+    await user.click(submit);
+    const request = api.mock.calls.find(([url, init]) => url === '/api/workflows' && init?.method === 'POST');
+    const body = JSON.parse(String(request?.[1]?.body));
+    expect(body).toMatchObject({ name: 'report', service_account: 'report-user', consent_accepted: true, auto_approve: true });
+    expect(JSON.stringify(body)).not.toContain('fixture-password');
+  });
+
+  it('shows affected workflows before sending DELETE', async () => {
+    const api = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (options?.method === 'DELETE') return Response.json({ sa_name: 'reports' });
+      if (url === accountsPath) return Response.json([{ sa_name: 'reports' }]);
+      if (url === '/api/workflows') return Response.json([{ id: 'sched-org:agent:owner:report', name: 'report', status: 'active' }]);
+      if (url === '/api/workflows/report') return Response.json({ name: 'report', service_account: 'reports' });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal('fetch', api);
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete reports' }));
+    expect(await screen.findByText('report')).toBeVisible();
+    expect(api.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Delete account' }));
+    expect(await screen.findByText('No service accounts registered.')).toBeVisible();
+    expect(api).toHaveBeenCalledWith(`${accountsPath}/reports`, expect.objectContaining({ method: 'DELETE' }));
+  });
+
+  it('rotates the password with a read-only username', async () => {
+    const api = vi.fn<typeof fetch>().mockImplementation(async (_url, options) =>
+      options?.method === 'PUT' ? Response.json({ sa_name: 'reports' }) : Response.json([{ sa_name: 'reports' }]));
+    vi.stubGlobal('fetch', api);
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Rotate credentials for reports' }));
+    const username = screen.getByLabelText('Service account username');
+    expect(username).toHaveValue('reports');
+    expect(username).toHaveAttribute('readonly');
+    await user.type(screen.getByLabelText('Service account password'), 'new-password');
+    await user.click(screen.getByRole('button', { name: 'Save credentials' }));
+    expect(api).toHaveBeenCalledWith(`${accountsPath}/reports`, expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ password: 'new-password' }),
+    }));
+  });
+
+  it('ignores an account list requested before a successful deletion', async () => {
+    let resolveRefresh!: (response: Response) => void;
+    const pendingRefresh = new Promise<Response>(resolve => { resolveRefresh = resolve; });
+    const accounts = [{ sa_name: 'reports' }];
+    let initialList = true;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (options?.method === 'DELETE') return Response.json({ sa_name: 'reports' });
+      if (url === '/api/workflows') return Response.json([]);
+      if (initialList) {
+        initialList = false;
+        return Response.json(accounts);
+      }
+      return pendingRefresh;
+    }));
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await screen.findByRole('button', { name: 'Delete reports' });
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await user.click(screen.getByRole('button', { name: 'Delete reports' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete account' }));
+    await screen.findByText('No service accounts registered.');
+
+    await act(async () => { resolveRefresh(Response.json(accounts)); });
+    expect(screen.queryByRole('button', { name: 'Delete reports' })).not.toBeInTheDocument();
+  });
+});
