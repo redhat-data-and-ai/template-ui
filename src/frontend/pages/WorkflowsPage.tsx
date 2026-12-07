@@ -482,9 +482,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState('');
-  const [emailSmtpHost, setEmailSmtpHost] = useState('');
-  const [emailSmtpPort, setEmailSmtpPort] = useState('587');
-  const [emailFrom, setEmailFrom] = useState('');
 
   const [slackEnabled, setSlackEnabled] = useState(false);
   const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
@@ -503,9 +500,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
     on_approval: notifyApproval,
     email_enabled: emailEnabled,
     email_recipients: emailRecipients || undefined,
-    email_smtp_host: emailSmtpHost || undefined,
-    email_smtp_port: emailSmtpPort || undefined,
-    email_from: emailFrom || undefined,
     slack_enabled: slackEnabled,
     slack_webhook_url: slackWebhookUrl || undefined,
     slack_channel: slackChannel || undefined,
@@ -715,20 +709,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
                           <div>
                             <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
                             <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            <div>
-                              <label htmlFor="wf-smtp-host" className="block text-[11px] text-muted-foreground mb-0.5">SMTP Host</label>
-                              <input id="wf-smtp-host" value={emailSmtpHost} onChange={(e) => setEmailSmtpHost(e.target.value)} placeholder="smtp.gmail.com" className={`${inputClass} text-xs`} />
-                            </div>
-                            <div>
-                              <label htmlFor="wf-smtp-port" className="block text-[11px] text-muted-foreground mb-0.5">SMTP Port</label>
-                              <input id="wf-smtp-port" value={emailSmtpPort} onChange={(e) => setEmailSmtpPort(e.target.value)} placeholder="587" className={`${inputClass} text-xs`} />
-                            </div>
-                          </div>
-                          <div>
-                            <label htmlFor="wf-email-from" className="block text-[11px] text-muted-foreground mb-0.5">From Address</label>
-                            <input id="wf-email-from" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="workflows@acme.com" className={`${inputClass} text-xs`} />
                           </div>
                         </div>
                       )}

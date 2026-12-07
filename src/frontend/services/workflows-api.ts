@@ -20,9 +20,6 @@ export interface NotificationConfig {
   on_approval?: boolean;
   email_enabled?: boolean;
   email_recipients?: string;
-  email_smtp_host?: string;
-  email_smtp_port?: string;
-  email_from?: string;
   slack_enabled?: boolean;
   slack_webhook_url?: string;
   slack_channel?: string;
