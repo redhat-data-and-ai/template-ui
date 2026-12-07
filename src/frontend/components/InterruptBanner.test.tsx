@@ -153,6 +153,27 @@ describe('InterruptBanner — user question', () => {
     expect(onResume).toHaveBeenCalledWith('stone');
   });
 
+  it('sends again after a rejected resume', async () => {
+    const onResume = vi.fn()
+      .mockRejectedValueOnce(new Error('Refresh pending approvals'))
+      .mockResolvedValueOnce(true);
+    render(<InterruptBanner interrupt={questionInterrupt} onResume={onResume} onDismiss={vi.fn()} />);
+    const input = screen.getByRole('textbox', { name: 'Your answer' });
+    await userEvent.type(input, 'stone{Enter}');
+    await userEvent.type(input, '{Enter}');
+    expect(onResume).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not send a question that cannot be resumed', async () => {
+    const onResume = vi.fn();
+    const stuck = { ...questionInterrupt, resumable: false };
+    render(<InterruptBanner interrupt={stuck} onResume={onResume} onDismiss={vi.fn()} />);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Your answer' }), 'stone');
+    expect(screen.getByRole('button', { name: /send/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
+
   it('sends a skip answer and does not just hide the card', async () => {
     const onResume = vi.fn();
     const onDismiss = vi.fn();

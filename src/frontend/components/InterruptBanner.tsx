@@ -16,7 +16,7 @@ import type { InterruptInfo } from '../types/deep-agent';
 interface InterruptBannerProps {
   readonly interrupt: InterruptInfo;
   readonly isSubmitting?: boolean;
-  readonly onResume: (response: string) => void;
+  readonly onResume: (response: string) => void | boolean | Promise<void | boolean>;
   readonly onDismiss: () => void;
   /** Fill a subagent card instead of lining up under a main reply. */
   readonly embedded?: boolean;
@@ -205,9 +205,12 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
   }
 
   const send = (value: string) => {
-    if (isSubmitting || sent.current || !value) return;
+    if (isSubmitting || sent.current || !value || interrupt.resumable === false) return;
     sent.current = true;
-    onResume(value);
+    Promise.resolve(onResume(value)).then(
+      (ok) => { if (ok === false) sent.current = false; },
+      () => { sent.current = false; },
+    );
   };
 
   if (userQuestion) {
@@ -274,7 +277,7 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
             <Button
               variant="primary"
               size="sm"
-              isDisabled={isSubmitting || !answer}
+              isDisabled={isSubmitting || interrupt.resumable === false || !answer}
               onClick={() => send(answer)}
             >
               Send{selected.size > 0 ? ` (${selected.size})` : ''}
@@ -282,7 +285,7 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
             <Button
               variant="secondary"
               size="sm"
-              isDisabled={isSubmitting}
+              isDisabled={isSubmitting || interrupt.resumable === false}
               onClick={() => send('The user skipped this question.')}
             >
               Skip
