@@ -550,7 +550,7 @@ function SidebarComponent({
         {workflowsEnabled && isPrivilegedUser() && (
           <>
             <div className="shrink-0 px-3 pt-3 pb-1.5">
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflows</p>
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflow Schedules</p>
             </div>
             <div className="px-1.5 mb-2">
               <button
@@ -564,7 +564,7 @@ function SidebarComponent({
                 )}
               >
                 <Workflow className="w-4 h-4 shrink-0" />
-                <span>Manage Workflows</span>
+                <span>Manage Schedules</span>
               </button>
             </div>
           </>

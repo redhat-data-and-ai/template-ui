@@ -41,7 +41,7 @@ export function ServiceAccountsPage() {
       const details = await Promise.all(workflows.map(({ name }) => getWorkflow(name)));
       setRemoval({ account, workflows: details.filter(wf => wf.service_account === account).map(wf => wf.name) });
     } catch {
-      setError('Unable to check which workflows use this account. Try again before deleting it.');
+      setError('Unable to check which schedules use this account. Try again before deleting it.');
     } finally {
       setBusy(false);
     }
@@ -73,7 +73,7 @@ export function ServiceAccountsPage() {
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
         <Link to="/workflows" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Workflows
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Workflow Schedules
         </Link>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-lg font-semibold">Service Accounts</h1>
@@ -97,7 +97,7 @@ export function ServiceAccountsPage() {
               <p>This removes the saved credentials for <strong className="[overflow-wrap:anywhere]">{removal.account}</strong>.</p>
               {removal.workflows.length > 0 && (
                 <div className="mt-4">
-                  <p>Choose a different service account for these workflows before their next run.</p>
+                  <p>Choose a different service account for these schedules before their next run.</p>
                   <ul className="mt-2! list-disc! pl-5!">{removal.workflows.map(name => <li key={name}>{name}</li>)}</ul>
                 </div>
               )}
