@@ -142,6 +142,17 @@ describe('InterruptBanner — user question', () => {
     expect(onResume).not.toHaveBeenCalled();
   });
 
+  it('sends only the first Enter when it is pressed twice', async () => {
+    const onResume = vi.fn();
+    render(<InterruptBanner interrupt={questionInterrupt} onResume={onResume} onDismiss={vi.fn()} />);
+    const input = screen.getByRole('textbox', { name: 'Your answer' });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onResume).not.toHaveBeenCalled();
+    await userEvent.type(input, 'stone{Enter}{Enter}');
+    expect(onResume).toHaveBeenCalledTimes(1);
+    expect(onResume).toHaveBeenCalledWith('stone');
+  });
+
   it('sends a skip answer and does not just hide the card', async () => {
     const onResume = vi.fn();
     const onDismiss = vi.fn();

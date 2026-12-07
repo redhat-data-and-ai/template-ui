@@ -309,6 +309,11 @@ describe('ChatMessagesView — explicit interrupt ownership', () => {
 
 describe('ChatMessagesView — clarifying question placement', () => {
   const question = <div>Which month?</div>;
+  const questionInterrupt = {
+    id: 'q1',
+    resumable: true,
+    value: { type: 'user_question', question: 'Which month?' },
+  };
   const runningSubagent = {
     id: 'call-flights',
     name: 'task',
@@ -322,6 +327,7 @@ describe('ChatMessagesView — clarifying question placement', () => {
         <ChatMessagesView
           {...makeBaseProps({
             interruptContent: question,
+            pendingInterrupts: [questionInterrupt],
             messages: [
               HUMAN_MESSAGE,
               { type: 'ai', id: 'ai-1', content: 'Looking now.' },
@@ -332,7 +338,8 @@ describe('ChatMessagesView — clarifying question placement', () => {
       </Provider>,
     );
 
-    expect(screen.getByText('Which month?')).toBeInTheDocument();
+    const reply = screen.getAllByRole('article')[1];
+    expect(reply).toHaveTextContent('Which month?');
   });
 
   it('shows the question when the running subagent is on the rendered assistant message', () => {
@@ -342,6 +349,7 @@ describe('ChatMessagesView — clarifying question placement', () => {
         <ChatMessagesView
           {...makeBaseProps({
             interruptContent: question,
+            pendingInterrupts: [questionInterrupt],
             messages: [
               HUMAN_MESSAGE,
               { type: 'ai', id: 'ai-1', content: '', tool_calls: [runningSubagent] },
@@ -351,6 +359,95 @@ describe('ChatMessagesView — clarifying question placement', () => {
       </Provider>,
     );
 
+    const reply = screen.getAllByRole('article')[1];
+    expect(reply).toHaveTextContent('Which month?');
+  });
+
+  it('keeps a login prompt under the reply', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView
+          {...makeBaseProps({
+            interruptContent: <div>Sign in to continue</div>,
+            pendingInterrupts: [{ id: 'auth', resumable: true, value: { type: 'mcp_auth_required' } }],
+            messages: [
+              HUMAN_MESSAGE,
+              { type: 'ai', id: 'ai-1', content: '', tool_calls: [runningSubagent] },
+            ],
+          })}
+        />
+      </Provider>,
+    );
+
+    const reply = screen.getAllByRole('article')[1];
+    expect(reply).not.toHaveTextContent('Sign in to continue');
+    expect(screen.getByText('Sign in to continue')).toBeInTheDocument();
+  });
+
+  it('does not put a new question inside a cancelled subagent card', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView
+          {...makeBaseProps({
+            interruptContent: question,
+            pendingInterrupts: [questionInterrupt],
+            messages: [
+              { type: 'human', id: 'h-old', content: 'Find flights' },
+              {
+                type: 'ai',
+                id: 'ai-old',
+                content: '',
+                tool_calls: [{ ...runningSubagent, content: '', status: 'cancelled' }],
+              },
+              { type: 'human', id: 'h-new', content: 'What about hotels?' },
+              { type: 'ai', id: 'ai-new', content: 'Checking.' },
+            ],
+          })}
+        />
+      </Provider>,
+    );
+
+    const oldReply = screen.getAllByRole('article')[1];
+    expect(oldReply).not.toHaveTextContent('Which month?');
     expect(screen.getByText('Which month?')).toBeInTheDocument();
+  });
+
+  it('does not show the automatic stand-in as the user answer', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView
+          {...makeBaseProps({
+            messages: [
+              HUMAN_MESSAGE,
+              {
+                type: 'ai',
+                id: 'ai-1',
+                content: '',
+                tool_calls: [
+                  {
+                    id: 'ask-1',
+                    name: 'clarify',
+                    args: { question: 'Which month?' },
+                    content: 'No preference. Continue with the most reasonable choice.',
+                  },
+                  {
+                    id: 'ask-2',
+                    name: 'clarify',
+                    args: { question: 'Which units?' },
+                    content: 'kg',
+                  },
+                ],
+              },
+            ],
+          })}
+        />
+      </Provider>,
+    );
+
+    expect(screen.queryByText('No preference. Continue with the most reasonable choice.')).not.toBeInTheDocument();
+    expect(screen.getByText('kg')).toBeInTheDocument();
   });
 });

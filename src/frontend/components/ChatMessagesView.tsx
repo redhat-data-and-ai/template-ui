@@ -36,9 +36,21 @@ import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
-  if (toolCall.content == null) return true;
-  if (typeof toolCall.content === 'string') return toolCall.content.trim().length === 0;
-  return false;
+  return toolCall.content == null;
+}
+
+function isUserQuestion(value: unknown): boolean {
+  if (typeof value === 'string') {
+    try {
+      return isUserQuestion(JSON.parse(value));
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(
+    value && typeof value === 'object' && !Array.isArray(value)
+    && (value as { type?: unknown }).type === 'user_question',
+  );
 }
 
 function embedQuestion(node: ReactNode): ReactNode {
@@ -54,7 +66,7 @@ function answeredClarify(toolCall: { name?: string; args?: unknown; content?: un
     ? (args as { question: string }).question.trim()
     : '';
   const answer = typeof toolCall.content === 'string' ? toolCall.content.trim() : '';
-  if (!answer) return null;
+  if (!answer || answer === 'No preference. Continue with the most reasonable choice.') return null;
   return { question, answer };
 }
 
@@ -1132,10 +1144,19 @@ export function ChatMessagesView({
   }, [messages]);
 
   const questionNestMessageIndex = useMemo(() => {
+    if (!isUserQuestion(pendingInterrupt?.value)) return -1;
+    let turnStart = 0;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].type === 'human') {
+        turnStart = index + 1;
+        break;
+      }
+    }
     let parentAsking = false;
     let onlyIndex = -1;
     let runningCount = 0;
-    messages.forEach((message, index) => {
+    messages.slice(turnStart).forEach((message, offset) => {
+      const index = turnStart + offset;
       if (message.type !== 'ai' || !Array.isArray(message.tool_calls)) return;
       for (const toolCall of message.tool_calls) {
         const call = toolCall as { name?: string; args?: Record<string, unknown>; content?: unknown };
@@ -1149,7 +1170,7 @@ export function ChatMessagesView({
     });
     if (parentAsking || runningCount !== 1) return -1;
     return onlyIndex;
-  }, [messages]);
+  }, [messages, pendingInterrupt]);
 
   const lastMessage = messages[messages.length - 1];
   const rawNoResponse = !isLoading && !pendingInterrupt && !interruptContent && messages.length > 0 && lastMessage?.type === 'human';

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AlertActionCloseButton,
@@ -103,6 +103,7 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [oauthOrigin, setOauthOrigin] = useState<string | null>(null);
+  const sent = useRef(false);
 
   const mcpAuth = parseMcpAuthPayload(interrupt);
   const userQuestion = parseUserQuestion(interrupt);
@@ -203,6 +204,12 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
     );
   }
 
+  const send = (value: string) => {
+    if (isSubmitting || sent.current || !value) return;
+    sent.current = true;
+    onResume(value);
+  };
+
   if (userQuestion) {
     const answer = questionAnswer(selected, response);
     const toggleOption = (option: string) => {
@@ -257,7 +264,8 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
               value={response}
               onChange={(_e, val) => setResponse(val)}
               onKeyDown={(e) => {
-                if (!isSubmitting && e.key === 'Enter' && answer) onResume(answer);
+                if (e.nativeEvent.isComposing || e.key !== 'Enter') return;
+                send(answer);
               }}
               placeholder={userQuestion.options.length > 0 ? 'Or type your own answer...' : 'Type your answer...'}
               aria-label="Your answer"
@@ -267,7 +275,7 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
               variant="primary"
               size="sm"
               isDisabled={isSubmitting || !answer}
-              onClick={() => onResume(answer)}
+              onClick={() => send(answer)}
             >
               Send{selected.size > 0 ? ` (${selected.size})` : ''}
             </Button>
@@ -275,7 +283,7 @@ export function InterruptBanner({ interrupt, onResume, onDismiss, isSubmitting =
               variant="secondary"
               size="sm"
               isDisabled={isSubmitting}
-              onClick={() => onResume('The user skipped this question.')}
+              onClick={() => send('The user skipped this question.')}
             >
               Skip
             </Button>

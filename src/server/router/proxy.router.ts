@@ -468,7 +468,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
         }
 
         runBody.config = {
-          metadata: { trace_id: traceId, user_id: xUserId, source: 'ui' },
+          metadata: { trace_id: traceId, user_id: xUserId },
           configurable: { user_id: xUserId, interactive: true },
         };
 
