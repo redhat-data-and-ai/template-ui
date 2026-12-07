@@ -72,7 +72,7 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
     const seq = ++runSeqRef.current;
     setLoadingRuns(true);
     try {
-      const data = await listWorkflowRuns(wf.id);
+      const data = await listWorkflowRuns(wf.name);
       if (seq === runSeqRef.current) setRuns(data);
     } catch {
       if (seq === runSeqRef.current) setRuns([]);
@@ -91,7 +91,7 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
   const act = async (fn: (id: string) => Promise<void>) => {
     setActionError('');
     try {
-      await fn(wf.id);
+      await fn(wf.name);
       onAction();
       if (expanded) {
         await refreshRuns();
@@ -273,7 +273,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
   const [fetchError, setFetchError] = useState('');
 
   useEffect(() => {
-    getWorkflow(wf.id)
+    getWorkflow(wf.name)
       .then((d) => {
         setDetail({
           name: d.name,
