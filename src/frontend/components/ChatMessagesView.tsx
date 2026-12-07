@@ -711,10 +711,14 @@ interface AIMessageRendererProps {
   turn?: Message[];
   approvalBindings?: Map<string, ToolApproval>;
   thinkingLive?: boolean;
+  autoOpenMcpApps?: boolean;
 }
 
-export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLive = false }: AIMessageRendererProps) {
+export function AIMessageRenderer({
+  message, turn, approvalBindings, thinkingLive = false, autoOpenMcpApps = false,
+}: AIMessageRendererProps) {
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
+  const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
   const messageKey = JSON.stringify(message);
   const userCollapsed = useRef(new Set<string>());
   const userExpanded = useRef(new Set<string>());
@@ -731,14 +735,24 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
             if (isSubAgentToolCall(call) || call.name === 'write_todos') return;
             const key = toolCardId(messageId, segmentIndex, itemIndex, toolIndex, call.id);
             if (call.id && approvalBindings?.has(call.id) && !userCollapsed.current.has(key)) next.add(key);
-            if (call.content != null && !userExpanded.current.has(key)) next.delete(key);
-            if (parseMcpApp(call.mcpApp) && !userCollapsed.current.has(key)) next.add(key);
+            if (parseMcpApp(call.mcpApp)) {
+              if (autoOpenMcpApps && !userCollapsed.current.has(key)) next.add(key);
+            } else if (call.content != null && !userExpanded.current.has(key)) {
+              next.delete(key);
+            }
           });
         });
       });
       return next.size === previous.size && [...next].every(key => previous.has(key)) ? previous : next;
     });
-  }, [messageKey, message, turn, approvalBindings]);
+  }, [messageKey, message, turn, approvalBindings, autoOpenMcpApps]);
+
+  useEffect(() => {
+    setOpenedItems(previous => {
+      if ([...expandedItems].every(key => previous.has(key))) return previous;
+      return new Set([...previous, ...expandedItems]);
+    });
+  }, [expandedItems]);
 
   const toggleExpand = (itemId: string) => {
     setExpandedItems(prev => {
@@ -834,9 +848,9 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
                   const needsApproval = Boolean(approval && !approval.decision);
                   const mcpAppDesc = parseMcpApp(toolCall.mcpApp);
                   const hasMcpApp = Boolean(mcpAppDesc);
-                  // Keep the tool body mounted when an MCP App is present so collapse hides
-                  // the iframe instead of destroying it (host teardown runs on real unmount).
-                  const keepToolBodyMounted = isExpanded || (!needsApproval && hasMcpApp);
+                  // Keep an opened app alive when the user collapses its card.
+                  const keepToolBodyMounted = isExpanded ||
+                    (!needsApproval && hasMcpApp && openedItems.has(itemId));
                   const failed = toolCall.status === 'error';
                   const queryHint = toolQueryHint(toolCall);
 
@@ -952,7 +966,7 @@ export function AIMessageRenderer({ message, turn, approvalBindings, thinkingLiv
       </div>
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messageKey, turn, expandedItems, approvalBindings, thinkingLive]);
+  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive]);
 
   return (
     <div className="space-y-2 w-full">
@@ -1189,6 +1203,7 @@ export function ChatMessagesView({
                     message={message}
                     turn={turn}
                     approvalBindings={bindings}
+                    autoOpenMcpApps={isLoading && messageIndex > lastHumanMessageIndex}
                     thinkingLive={thinkingLive && (lastTurnMessage.id ?? '') === (messages[lastAiMessageIndex]?.id ?? '')}
                   />
                   <MessageActionsRow
