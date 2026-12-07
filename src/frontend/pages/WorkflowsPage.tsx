@@ -599,6 +599,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     type="checkbox"
                     checked={consentAccepted}
                     onChange={(e) => setConsentAccepted(e.target.checked)}
+                    required
+                    aria-required="true"
                     className={checkboxClass + ' mt-0.5'}
                   />
                   <div>
@@ -620,6 +622,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     checked={autoApprove}
                     onChange={(e) => setAutoApprove(e.target.checked)}
                     disabled={!consentAccepted}
+                    required
+                    aria-required="true"
                     className={checkboxClass + ' mt-0.5'}
                   />
                   <div>
