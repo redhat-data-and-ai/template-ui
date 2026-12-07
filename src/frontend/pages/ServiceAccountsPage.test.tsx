@@ -47,10 +47,15 @@ describe('workflow service accounts', () => {
 
     expect(await screen.findByRole('combobox', { name: /Service Account/ })).toHaveValue('report-user');
     expect(screen.getByLabelText(/Prompt/)).toHaveValue('Write a report');
-    await user.click(screen.getByRole('button', { name: 'Create Workflow' }));
+    const submit = screen.getByRole('button', { name: 'Create Workflow' });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /I accept responsibility/ }));
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: /Auto-approve tool calls/ }));
+    await user.click(submit);
     const request = api.mock.calls.find(([url, init]) => url === '/api/workflows' && init?.method === 'POST');
     const body = JSON.parse(String(request?.[1]?.body));
-    expect(body).toMatchObject({ name: 'report', service_account: 'report-user' });
+    expect(body).toMatchObject({ name: 'report', service_account: 'report-user', consent_accepted: true, auto_approve: true });
     expect(JSON.stringify(body)).not.toContain('fixture-password');
   });
 

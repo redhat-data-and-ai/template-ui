@@ -9,6 +9,8 @@ export interface CreateWorkflowInput {
   timeout_minutes?: number;
   retries?: number;
   notification?: NotificationConfig;
+  auto_approve?: boolean;
+  consent_accepted?: boolean;
 }
 
 export interface NotificationConfig {
@@ -18,9 +20,6 @@ export interface NotificationConfig {
   on_approval?: boolean;
   email_enabled?: boolean;
   email_recipients?: string;
-  email_smtp_host?: string;
-  email_smtp_port?: string;
-  email_from?: string;
   slack_enabled?: boolean;
   slack_webhook_url?: string;
   slack_channel?: string;
@@ -101,6 +100,7 @@ export interface WorkflowDetail {
   service_account: string;
   timeout_minutes: number;
   retries: number;
+  auto_approve: boolean;
   paused: boolean;
 }
 
