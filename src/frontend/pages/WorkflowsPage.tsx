@@ -523,7 +523,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
     try {
       const notification = buildNotificationConfig();
       if (isEdit) {
-        const id = `sched-${editMode!.name}`;
+        const id = editMode!.name;
         await updateWorkflow(id, {
           prompt: prompt || undefined,
           cron: cron || undefined,
