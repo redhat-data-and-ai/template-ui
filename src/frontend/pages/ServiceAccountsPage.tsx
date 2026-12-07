@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from '@patternfly/react-core';
-import { ArrowLeft } from 'lucide-react';
+import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalVariant } from '@patternfly/react-core';
+import { ArrowLeft, Trash2 } from 'lucide-react';
 import { ServiceAccountForm } from '../components/ServiceAccountForm';
 import { deleteServiceAccount, listServiceAccounts } from '../services/service-accounts-api';
 import { getWorkflow, listWorkflows } from '../services/workflows-api';
@@ -63,6 +63,12 @@ export function ServiceAccountsPage() {
     }
   }
 
+  function closeDeletion() {
+    if (busy) return;
+    setRemoval(null);
+    setError('');
+  }
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
@@ -78,37 +84,43 @@ export function ServiceAccountsPage() {
             </div>
           )}
         </div>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && !removal && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {form && (
           <div className="rounded-xl border border-border bg-card">
             <ServiceAccountForm account={form.account} onCancel={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />
           </div>
         )}
         {removal && (
-          <section className="space-y-3 rounded-xl border border-destructive/40 bg-card p-6" aria-labelledby="delete-service-account">
-            <h2 id="delete-service-account" className="font-semibold">Delete {removal.account}?</h2>
-            {removal.workflows.length > 0 && (
-              <>
-                <p className="text-sm">These workflows use this account. Choose a different account for them before their next run.</p>
-                <ul className="list-disc pl-5 text-sm">{removal.workflows.map(name => <li key={name}>{name}</li>)}</ul>
-              </>
-            )}
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => { setRemoval(null); setError(''); }} isDisabled={busy}>Cancel</Button>
-              <Button variant="danger" onClick={() => removeAccount(removal.account)} isDisabled={busy}>Delete account</Button>
-            </div>
-          </section>
+          <Modal variant={ModalVariant.small} isOpen onClose={closeDeletion} aria-label="Delete service account" elementToFocus="#cancel-account-deletion">
+            <ModalHeader title="Delete service account?" />
+            <ModalBody>
+              <p>This removes the saved credentials for <strong className="[overflow-wrap:anywhere]">{removal.account}</strong>.</p>
+              {removal.workflows.length > 0 && (
+                <div className="mt-4">
+                  <p>Choose a different service account for these workflows before their next run.</p>
+                  <ul className="mt-2! list-disc! pl-5!">{removal.workflows.map(name => <li key={name}>{name}</li>)}</ul>
+                </div>
+              )}
+              {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+            </ModalBody>
+            <ModalFooter>
+              <Button id="cancel-account-deletion" variant="secondary" onClick={closeDeletion} isDisabled={busy}>Cancel</Button>
+              <Button variant="danger" onClick={() => removeAccount(removal.account)} isDisabled={busy}>{busy ? 'Deleting…' : 'Delete account'}</Button>
+            </ModalFooter>
+          </Modal>
         )}
         {loading && <p role="status" className="text-sm text-muted-foreground">Loading service accounts…</p>}
         {!loading && !error && accounts.length === 0 && <p className="text-sm text-muted-foreground">No service accounts registered.</p>}
         {accounts.length > 0 && (
-          <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+          <ul className="m-0! flex list-none! flex-col gap-2 p-0!">
             {accounts.map(account => (
-              <li key={account} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                <span className="break-all text-sm font-medium">{account}</span>
-                <div className="flex gap-2">
+              <li key={account} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4! py-3!">
+                <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{account}</span>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button variant="secondary" size="sm" onClick={() => setForm({ account })} isDisabled={busy || !!form || !!removal} aria-label={`Rotate credentials for ${account}`}>Rotate credentials</Button>
-                  <Button variant="danger" size="sm" onClick={() => reviewDeletion(account)} isDisabled={busy || !!form || !!removal} aria-label={`Delete ${account}`}>Delete</Button>
+                  <Button variant="plain" size="sm" className="enabled:text-destructive! enabled:hover:bg-destructive/10!" onClick={() => reviewDeletion(account)} isDisabled={busy || !!form || !!removal} aria-label={`Delete ${account}`} title="Delete service account">
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </Button>
                 </div>
               </li>
             ))}

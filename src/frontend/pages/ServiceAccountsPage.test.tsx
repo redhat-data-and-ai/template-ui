@@ -26,6 +26,7 @@ describe('workflow service accounts', () => {
     window.APP_DATA.userRole = 'builders';
     const api = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
       if (url === '/api/workflows/quota') return Response.json({ used: 0, limit: 2, remaining: 2, can_create: true });
+      if (url === accountsPath && options?.method === 'POST') return Response.json({ sa_name: 'report-user' }, { status: 201 });
       if (options?.method === 'POST') return Response.json({}, { status: 201 });
       return Response.json([]);
     });
@@ -39,17 +40,17 @@ describe('workflow service accounts', () => {
     await user.type(screen.getByLabelText(/Cron Schedule/), '0 9 * * *');
     await user.click(await screen.findByRole('button', { name: 'Create new' }));
     expect(screen.getByRole('dialog', { name: 'Create service account' })).toHaveAttribute('open');
-    await user.type(screen.getByLabelText(/Account name/), 'reports');
+    expect(screen.queryByLabelText(/^Account name$/)).not.toBeInTheDocument();
     await user.type(screen.getByLabelText('Service account username'), 'report-user');
     await user.type(screen.getByLabelText('Service account password'), 'fixture-password');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
-    expect(await screen.findByRole('combobox', { name: /Service Account/ })).toHaveValue('reports');
+    expect(await screen.findByRole('combobox', { name: /Service Account/ })).toHaveValue('report-user');
     expect(screen.getByLabelText(/Prompt/)).toHaveValue('Write a report');
     await user.click(screen.getByRole('button', { name: 'Create Workflow' }));
     const request = api.mock.calls.find(([url, init]) => url === '/api/workflows' && init?.method === 'POST');
     const body = JSON.parse(String(request?.[1]?.body));
-    expect(body).toMatchObject({ name: 'report', service_account: 'reports' });
+    expect(body).toMatchObject({ name: 'report', service_account: 'report-user' });
     expect(JSON.stringify(body)).not.toContain('fixture-password');
   });
 
@@ -71,6 +72,25 @@ describe('workflow service accounts', () => {
     await user.click(screen.getByRole('button', { name: 'Delete account' }));
     expect(await screen.findByText('No service accounts registered.')).toBeVisible();
     expect(api).toHaveBeenCalledWith(`${accountsPath}/reports`, expect.objectContaining({ method: 'DELETE' }));
+  });
+
+  it('rotates the password with a read-only username', async () => {
+    const api = vi.fn<typeof fetch>().mockImplementation(async (_url, options) =>
+      options?.method === 'PUT' ? Response.json({ sa_name: 'reports' }) : Response.json([{ sa_name: 'reports' }]));
+    vi.stubGlobal('fetch', api);
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Rotate credentials for reports' }));
+    const username = screen.getByLabelText('Service account username');
+    expect(username).toHaveValue('reports');
+    expect(username).toHaveAttribute('readonly');
+    await user.type(screen.getByLabelText('Service account password'), 'new-password');
+    await user.click(screen.getByRole('button', { name: 'Save credentials' }));
+    expect(api).toHaveBeenCalledWith(`${accountsPath}/reports`, expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ password: 'new-password' }),
+    }));
   });
 
   it('ignores an account list requested before a successful deletion', async () => {

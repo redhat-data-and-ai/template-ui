@@ -5,7 +5,7 @@ import { getSettings } from "../utils/settings.js";
 
 const agentPath = "/api/schedules/service-accounts";
 const validName = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-type Credentials = { sa_name?: string; username?: string; password?: string };
+type Credentials = { username?: string; password?: string };
 type EncryptedCredentials = { sa_name?: string; ciphertext: string };
 type AccountParams = { name: string };
 
@@ -98,20 +98,22 @@ export async function serviceAccountRoutes(fastify: FastifyInstance) {
   }
 
   async function writeCredentials(request: FastifyRequest<{ Body: Credentials }>, reply: FastifyReply, account?: string) {
-    const { sa_name, username, password } = request.body ?? {};
-    const name = account ?? sa_name;
-    if (typeof name !== "string" || !validName.test(name)) {
-      return reply.code(400).send({ detail: "Enter a valid service account name." });
+    const { username, password } = request.body ?? {};
+    const login = account ?? (typeof username === "string" ? username.trim() : "");
+    if (!login || typeof password !== "string" || !password) {
+      const detail = account ? "Enter a new service account password." : "Enter a service account username and password.";
+      return reply.code(400).send({ detail });
     }
-    if (typeof username !== "string" || !username.trim() || typeof password !== "string" || !password) {
-      return reply.code(400).send({ detail: "Enter a service account username and password." });
+    if (!validName.test(login)) {
+      const detail = account ? "Enter a valid service account name." : "The username must start with a lowercase letter or digit and use up to 63 lowercase letters, digits, dots, underscores, or hyphens.";
+      return reply.code(400).send({ detail });
     }
     const configuredKey = process.env.SA_CREDENTIAL_ENCRYPTION_KEY?.trim() ?? "";
     if (!/^[\w-]{43}=$/.test(configuredKey)) {
       return reply.code(503).send({ detail: "Service account encryption is unavailable. Configure the UI server's SA_CREDENTIAL_ENCRYPTION_KEY." });
     }
-    const ciphertext = encryptCredentials(Buffer.from(configuredKey, "base64url"), username.trim(), password);
-    const body = account ? { ciphertext } : { sa_name: name, ciphertext };
+    const ciphertext = encryptCredentials(Buffer.from(configuredKey, "base64url"), login, password);
+    const body = account ? { ciphertext } : { sa_name: login, ciphertext };
     return forward(request, reply, account, body);
   }
 

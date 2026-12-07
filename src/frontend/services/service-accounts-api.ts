@@ -2,7 +2,7 @@ import { buildAppPath } from '../lib/app-paths';
 
 type Credentials = { username: string; password: string };
 
-async function accountRequest<T>(method: string, name?: string, credentials?: Credentials & { sa_name?: string }): Promise<T> {
+async function accountRequest<T>(method: string, name?: string, credentials?: { username?: string; password: string }): Promise<T> {
   const suffix = name ? `/${encodeURIComponent(name)}` : '';
   const response = await fetch(buildAppPath(`/api/schedules/service-accounts${suffix}`), {
     method,
@@ -22,12 +22,13 @@ export async function listServiceAccounts(): Promise<string[]> {
   return accounts.map(({ sa_name }) => sa_name);
 }
 
-export async function registerServiceAccount(name: string, credentials: Credentials) {
-  await accountRequest('POST', undefined, { sa_name: name, ...credentials });
+export async function registerServiceAccount(credentials: Credentials): Promise<string> {
+  const { sa_name } = await accountRequest<{ sa_name: string }>('POST', undefined, credentials);
+  return sa_name;
 }
 
-export async function rotateServiceAccount(name: string, credentials: Credentials) {
-  await accountRequest('PUT', name, credentials);
+export async function rotateServiceAccount(name: string, password: string) {
+  await accountRequest('PUT', name, { password });
 }
 
 export async function deleteServiceAccount(name: string) {

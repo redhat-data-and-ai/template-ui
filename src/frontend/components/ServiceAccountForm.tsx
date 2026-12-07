@@ -14,13 +14,13 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const name = account ?? String(data.get('name')).trim();
-    const credentials = { username: String(data.get('username')), password: String(data.get('password')) };
+    const password = String(data.get('password'));
     setBusy(true);
     setError('');
     try {
-      if (account) await rotateServiceAccount(account, credentials);
-      else await registerServiceAccount(name, credentials);
+      let name = account;
+      if (name) await rotateServiceAccount(name, password);
+      else name = await registerServiceAccount({ username: String(data.get('username')).trim(), password });
       form.reset();
       onSaved(name);
     } catch (err) {
@@ -30,28 +30,36 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: {
     }
   }
 
-  const input = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground';
+  const input = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground';
 
   return (
-    <form onSubmit={submit} className="space-y-4 p-6">
-      <h2 className="text-base font-semibold">{account ? `Rotate credentials for ${account}` : 'Create service account'}</h2>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {!account && (
-        <label className="block space-y-1 text-sm font-medium">
-          <span>Account name</span>
-          <input name="name" required maxLength={63} pattern="[a-z0-9][a-z0-9._\-]{0,62}" className={input} autoFocus />
-          <span className="block text-xs font-normal text-muted-foreground">Start with a lowercase letter or digit. Use lowercase letters, digits, dots, underscores, or hyphens.</span>
+    <form onSubmit={submit}>
+      <div className="border-b border-border px-5 py-4 sm:px-6">
+        <h2 className="text-base font-semibold leading-6">{account ? `Rotate credentials for ${account}` : 'Create service account'}</h2>
+      </div>
+      <div className="grid gap-5 px-5 py-5 sm:px-6">
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <label className="grid gap-2 text-sm font-medium">
+          <span>Service account username</span>
+          <input
+            name={account ? undefined : 'username'}
+            autoComplete="off"
+            defaultValue={account}
+            readOnly={!!account}
+            required={!account}
+            maxLength={account ? undefined : 63}
+            pattern={account ? undefined : '[a-z0-9][a-z0-9._\\-]{0,62}'}
+            title={account ? undefined : 'Start with a lowercase letter or digit. Use lowercase letters, digits, dots, underscores, or hyphens.'}
+            className={`${input} read-only:bg-muted read-only:text-muted-foreground`}
+            autoFocus={!account}
+          />
         </label>
-      )}
-      <label className="block space-y-1 text-sm font-medium">
-        <span>Service account username</span>
-        <input name="username" autoComplete="off" required className={input} autoFocus={!!account} />
-      </label>
-      <label className="block space-y-1 text-sm font-medium">
-        <span>Service account password</span>
-        <input name="password" type="password" autoComplete="new-password" required className={input} />
-      </label>
-      <div className="flex justify-end gap-2">
+        <label className="grid gap-2 text-sm font-medium">
+          <span>Service account password</span>
+          <input name="password" type="password" autoComplete="new-password" required className={input} autoFocus={!!account} />
+        </label>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4 sm:px-6">
         <Button type="button" variant="secondary" onClick={onCancel} isDisabled={busy}>Cancel</Button>
         <Button type="submit" isDisabled={busy}>{busy ? 'Saving…' : account ? 'Save credentials' : 'Create account'}</Button>
       </div>
