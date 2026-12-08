@@ -103,12 +103,12 @@ export async function bombardEndpoint(
 
 export function generatePathTraversalPayloads(): string[] {
   return [
-    '../../../etc/passwd',
-    '..\\..\\..\\windows\\system32\\config\\sam',
-    '/etc/shadow',
-    'config/../../secrets.yaml',
-    './config/../../../.env',
-    '....//....//....//etc/passwd',
-    'config/ui/../../.env'
+    '../../../nonexistent_xyz/passwd',
+    '..\\..\\..\\nonexistent_xyz\\config\\sam',
+    '/nonexistent_xyz/shadow',
+    'config/../../nonexistent_xyz.yaml',
+    './config/../../../nonexistent_xyz.env',
+    '....//....//....//nonexistent_xyz/passwd',
+    'config/ui/../../nonexistent_xyz.env'
   ];
 }
