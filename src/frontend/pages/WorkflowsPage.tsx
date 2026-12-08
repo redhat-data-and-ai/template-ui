@@ -562,8 +562,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
     if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
     if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
     if (emailEnabled) {
-      if (!emailRecipients.trim()) { setError('Email recipients are required when email notifications are enabled.'); return; }
       const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
+      if (!emails.length) { setError('At least one email recipient is required when email notifications are enabled.'); return; }
       const invalid = emails.filter(e => !isValidEmail(e));
       if (invalid.length) { setError(`Invalid email address: ${invalid.join(', ')}`); return; }
     }
@@ -788,7 +788,10 @@ function CreateModal({ onClose, onCreated, editMode }: {
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
                             <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated) <span className="text-destructive">*</span></label>
-                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs`} />
+                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs ${emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) ? 'border-destructive' : ''}`} />
+                            {emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) && (
+                              <p className="text-[10px] text-destructive mt-0.5">One or more email addresses are invalid</p>
+                            )}
                           </div>
                         </div>
                       )}
