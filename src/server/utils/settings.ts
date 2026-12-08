@@ -535,10 +535,19 @@ export function getSettings(): UISettings {
     explicitPath ||
     resolve(__dirname, "../../../config/ui/settings.yaml");
 
-  if (explicitPath && !existsSync(configPath)) {
-    throw new Error(
-      `Config file not found: ${configPath}. Mount config/ui at /opt/app-root/src/config`,
-    );
+  if (explicitPath) {
+    const appRoot = resolve(__dirname, "../../..");
+    const resolved = resolve(appRoot, explicitPath);
+    if (!resolved.startsWith(appRoot + "/") && resolved !== appRoot) {
+      throw new Error(
+        `Config path escapes application root: ${explicitPath}`,
+      );
+    }
+    if (!existsSync(resolved)) {
+      throw new Error(
+        `Config file not found: ${resolved}. Mount config/ui at /opt/app-root/src/config`,
+      );
+    }
   }
 
   const fromFile = loadYaml(configPath);

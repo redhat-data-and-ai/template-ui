@@ -73,12 +73,10 @@ agent:
     expect(settings.agent.timeout_ms).toBe(60000);
   });
 
-  it("should throw when UI_CONFIG_PATH points to missing file", () => {
+  it("should throw when UI_CONFIG_PATH points outside application root", () => {
     process.env.UI_CONFIG_PATH = "/nonexistent/path/settings.yaml";
 
-    expect(() => getSettings()).toThrow(
-      "Config file not found: /nonexistent/path/settings.yaml",
-    );
+    expect(() => getSettings()).toThrow(/escapes application root/);
   });
   
   it("should throw when UI_CONFIG_PATH points to missing file in project dir", () => {
