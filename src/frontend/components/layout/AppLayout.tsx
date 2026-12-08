@@ -159,7 +159,7 @@ export function AppLayout({ children }: AppLayoutProps) {
         dispatch(setLoadingThreads(true));
         const allThreads = await getAllThreadsByUserId(window.USER_DATA.preferred_username || window.USER_DATA.sub);
 
-        // Keep all regular chats + latest 10 per workflow name
+        // Cap workflow threads to latest 10 per workflow name
         const workflowBuckets = new Map<string, typeof allThreads>();
         const regularChats: typeof allThreads = [];
         for (const t of allThreads) {
