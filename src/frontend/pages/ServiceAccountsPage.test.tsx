@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ServiceAccountsPage } from './ServiceAccountsPage';
@@ -34,8 +34,8 @@ describe('workflow service accounts', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><WorkflowsPage /></MemoryRouter>);
 
-    await user.click(await screen.findByRole('button', { name: 'Create your first workflow' }));
-    await user.type(screen.getByLabelText(/Workflow Name/), 'report');
+    await user.click(await screen.findByRole('button', { name: 'Create your first schedule' }));
+    await user.type(screen.getByLabelText(/Schedule Name/), 'report');
     await user.type(screen.getByLabelText(/Prompt/), 'Write a report');
     await user.type(screen.getByLabelText(/Cron Schedule/), '0 9 * * *');
     await user.click(await screen.findByRole('button', { name: 'Create new' }));
@@ -47,7 +47,8 @@ describe('workflow service accounts', () => {
 
     expect(await screen.findByRole('combobox', { name: /Service Account/ })).toHaveValue('report-user');
     expect(screen.getByLabelText(/Prompt/)).toHaveValue('Write a report');
-    const submit = screen.getByRole('button', { name: 'Create Workflow' });
+    const scheduleForm = screen.getByLabelText(/Schedule Name/).closest('form')!;
+    const submit = within(scheduleForm).getByRole('button', { name: 'Create Schedule' });
     expect(submit).toBeDisabled();
     await user.click(screen.getByRole('checkbox', { name: /I accept responsibility/ }));
     expect(submit).toBeDisabled();
@@ -59,7 +60,7 @@ describe('workflow service accounts', () => {
     expect(JSON.stringify(body)).not.toContain('fixture-password');
   });
 
-  it('shows affected workflows before sending DELETE', async () => {
+  it('shows affected schedules before sending DELETE', async () => {
     const api = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
       if (options?.method === 'DELETE') return Response.json({ sa_name: 'reports' });
       if (url === accountsPath) return Response.json([{ sa_name: 'reports' }]);

@@ -26,31 +26,41 @@ import {
   type NotificationConfig,
 } from '../services/workflows-api';
 
+const RUN_HISTORY_REFRESH_MS = 3_000;
+
+function parseDate(value?: string | null): Date | undefined {
+  if (!value) return;
+  const date = new Date(value.replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T'));
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 function formatDate(d?: string | null): string {
-  if (!d || d === 'None') return '--';
-  try { return new Date(d).toLocaleString(); } catch { return String(d); }
+  return parseDate(d)?.toLocaleString() ?? '—';
 }
 
 function relativeTime(d?: string | null): string {
-  if (!d || d === 'None') return '--';
-  try {
-    const diff = Date.now() - new Date(d).getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    return `${days}d ago`;
-  } catch { return String(d); }
+  const date = parseDate(d);
+  if (!date) return '—';
+  const mins = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 function statusIcon(status: string) {
   const s = status.toLowerCase();
   if (s.includes('completed') || s.includes('2')) return <CheckCircle2 className="w-3.5 h-3.5 text-green-400" />;
   if (s.includes('failed') || s.includes('3')) return <XCircle className="w-3.5 h-3.5 text-red-400" />;
-  if (s.includes('running') || s.includes('1')) return <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin" />;
-  if (s.includes('canceled') || s.includes('5')) return <XCircle className="w-3.5 h-3.5 text-yellow-400" />;
+  if (s.includes('running') || s.includes('1')) {
+    return (
+      <span className="inline-flex size-4 shrink-0 items-center justify-center overflow-clip" aria-hidden="true">
+        <RefreshCw className="w-3.5 h-3.5 text-blue-400 animate-spin" />
+      </span>
+    );
+  }
+  if (s.includes('canceled') || s.includes('terminated') || s === '4' || s === '5') return <XCircle className="w-3.5 h-3.5 text-yellow-400" />;
   return <AlertCircle className="w-3.5 h-3.5 text-muted-foreground" />;
 }
 
@@ -59,48 +69,60 @@ function statusLabel(status: string): string {
   if (s.includes('2') || s.includes('completed')) return 'Completed';
   if (s.includes('3') || s.includes('failed')) return 'Failed';
   if (s.includes('1') || s.includes('running')) return 'Running';
-  if (s.includes('5') || s.includes('canceled')) return 'Canceled';
+  if (s === '4' || s.includes('canceled')) return 'Canceled';
+  if (s === '5' || s.includes('terminated')) return 'Terminated';
   return status;
 }
 
-function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => void }) {
+function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => Promise<void> }) {
   const [expanded, setExpanded] = useState(false);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
   const [editing, setEditing] = useState(false);
   const [actionError, setActionError] = useState('');
+  const [actionStatus, setActionStatus] = useState('');
+  const [actionPending, setActionPending] = useState(false);
 
-  const runSeqRef = useRef(0);
-  const refreshRuns = useCallback(async () => {
-    const seq = ++runSeqRef.current;
-    setLoadingRuns(true);
-    try {
-      const data = await listWorkflowRuns(wf.name);
-      if (seq === runSeqRef.current) setRuns(data);
-    } catch {
-      if (seq === runSeqRef.current) setRuns([]);
-    } finally {
-      if (seq === runSeqRef.current) setLoadingRuns(false);
-    }
-  }, [wf.name]);
+  useEffect(() => {
+    if (!expanded) return;
+    let stopped = false;
+    let timer: number;
 
-  const toggleExpand = async () => {
-    if (!expanded) {
-      await refreshRuns();
-    }
-    setExpanded(!expanded);
-  };
+    const poll = async (showLoading: boolean) => {
+      if (showLoading) setLoadingRuns(true);
+      try {
+        const data = await listWorkflowRuns(wf.name);
+        if (!stopped) setRuns(data);
+      } catch {
+        if (!stopped && showLoading) setRuns([]);
+      } finally {
+        if (!stopped) {
+          setLoadingRuns(false);
+          timer = window.setTimeout(() => void poll(false), RUN_HISTORY_REFRESH_MS);
+        }
+      }
+    };
+    void poll(true);
 
-  const act = async (fn: (id: string) => Promise<void>) => {
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [expanded, wf.name]);
+
+  const act = async (fn: (id: string) => Promise<void>, pending: string, success?: string) => {
     setActionError('');
+    setActionStatus(pending);
+    setActionPending(true);
     try {
       await fn(wf.name);
-      onAction();
-      if (expanded) {
-        await refreshRuns();
-      }
+      await onAction();
+      setActionStatus(success ?? '');
     } catch (err) {
+      setActionStatus('');
       setActionError(err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setActionPending(false);
     }
   };
 
@@ -113,9 +135,9 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
         <button
           type="button"
           className="min-w-0 flex-1 cursor-pointer text-left"
-          onClick={toggleExpand}
+          onClick={() => setExpanded(open => !open)}
           aria-expanded={expanded}
-          aria-label={`${wf.name} workflow, ${wf.status}`}
+          aria-label={`${wf.name} schedule, ${wf.status}`}
         >
           <div className="flex items-center gap-2 mb-1.5">
             {expanded
@@ -143,21 +165,21 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
               <div>Schedule: <code className="bg-secondary/60 px-1 py-0.5 rounded text-[11px]">{wf.cron}</code></div>
             )}
             <div className="flex gap-4">
-              <span>Next: {formatDate(wf.next_run)}</span>
-              <span>Last: {wf.last_run ? relativeTime(wf.last_run) : '--'}</span>
+              <span>Next: {wf.next_run === 'not scheduled' ? 'Not scheduled' : formatDate(wf.next_run)}</span>
+              <span>Last: {!wf.last_run || wf.last_run === 'never' ? 'Never' : relativeTime(wf.last_run)}</span>
             </div>
           </div>
         </button>
-        <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Workflow actions">
-          <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" onClick={() => act(triggerWorkflow)}>
+        <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Schedule actions">
+          <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" title="Run now" isDisabled={actionPending} onClick={() => act(triggerWorkflow, 'Requesting run…', 'Run requested.')}>
             <Play className="w-3.5 h-3.5" />
           </Button>
           {wf.status === 'active' ? (
-            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Pause" onClick={() => act(pauseWorkflow)}>
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Pause" title="Pause schedule" isDisabled={actionPending} onClick={() => act(pauseWorkflow, 'Pausing schedule…')}>
               <Pause className="w-3.5 h-3.5" />
             </Button>
           ) : (
-            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Resume" onClick={() => act(resumeWorkflow)}>
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Resume" title="Resume schedule" isDisabled={actionPending} onClick={() => act(resumeWorkflow, 'Resuming schedule…')}>
               <Play className="w-3.5 h-3.5 text-green-400" />
             </Button>
           )}
@@ -165,13 +187,15 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => v
             <Pencil className="w-3.5 h-3.5" />
           </Button>
           <Button
-            variant="plain" size="sm" className="!p-1.5 hover:text-destructive" aria-label="Delete"
-            onClick={() => { if (confirm('Delete this workflow?')) act(deleteWorkflow); }}
+            variant="plain" size="sm" className="!p-1.5 hover:text-destructive" aria-label="Delete" isDisabled={actionPending}
+            onClick={() => { if (confirm('Delete this schedule?')) act(deleteWorkflow, 'Deleting schedule…'); }}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </Button>
         </div>
       </div>
+
+      {actionStatus && <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">{actionStatus}</p>}
 
       {/* Action error banner */}
       {actionError && (
@@ -290,7 +314,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
         });
       })
       .catch((err) => {
-        setFetchError(err instanceof Error ? err.message : 'Failed to load workflow details');
+        setFetchError(err instanceof Error ? err.message : 'Failed to load schedule details');
       })
       .finally(() => setLoading(false));
   }, [wf.name]);
@@ -298,7 +322,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
   if (loading) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">Loading workflow...</div>
+        <div className="bg-card border border-border rounded-xl p-6 text-sm text-muted-foreground">Loading schedule...</div>
       </div>
     );
   }
@@ -309,7 +333,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
         open
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm m-0 w-full h-full border-none"
         onClose={onClose}
-        aria-label="Workflow load error"
+        aria-label="Schedule load error"
       >
         <div className="bg-card border border-border rounded-xl p-6 max-w-sm mx-auto">
           <p className="text-sm text-destructive mb-3">{fetchError || 'Could not load workflow details.'}</p>
@@ -351,7 +375,7 @@ export function WorkflowsPage() {
       }
     } catch (err) {
       if (requestId === latestRequest.current) {
-        setError(err instanceof Error ? err.message : 'Failed to load workflows');
+        setError(err instanceof Error ? err.message : 'Failed to load schedules');
         setWorkflows([]);
       }
     } finally {
@@ -375,7 +399,7 @@ export function WorkflowsPage() {
             </Button>
             <h1 className="text-lg font-semibold text-foreground flex items-center gap-2">
               <Workflow className="w-5 h-5" aria-hidden="true" />
-              Workflows
+              Workflow Schedules
             </h1>
           </div>
           <div className="flex items-center gap-2">
@@ -392,13 +416,13 @@ export function WorkflowsPage() {
                 'text-xs px-2 py-1 rounded',
                 atLimit ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground',
               )}>
-                {quota.used}/{quota.limit} workflows
+                {quota.used}/{quota.limit} schedules
               </span>
             )}
             <button
               onClick={() => !atLimit && setShowCreate(true)}
               disabled={atLimit}
-              title={atLimit ? `Workflow limit reached (${quota?.used}/${quota?.limit}). Delete an existing workflow to create a new one.` : 'Create a new workflow'}
+              title={atLimit ? `Schedule limit reached (${quota?.used}/${quota?.limit}). Delete an existing schedule to create a new one.` : 'Create a new schedule'}
               className={cn(
                 'px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5',
                 atLimit
@@ -407,7 +431,7 @@ export function WorkflowsPage() {
               )}
             >
               <Plus className="w-3.5 h-3.5" />
-              Create
+              Create Schedule
             </button>
           </div>
         </div>
@@ -422,7 +446,7 @@ export function WorkflowsPage() {
           {atLimit && (
             <div className="mb-4 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20 text-yellow-300 text-sm flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              Workflow limit reached ({quota.used}/{quota.limit}). Delete an existing workflow to create a new one.
+              Schedule limit reached ({quota.used}/{quota.limit}). Delete an existing schedule to create a new one.
             </div>
           )}
 
@@ -431,9 +455,9 @@ export function WorkflowsPage() {
               <div className="w-14 h-14 rounded-full bg-muted/50 flex items-center justify-center mb-4">
                 <Workflow className="w-7 h-7 text-muted-foreground/50" />
               </div>
-              <h3 className="text-base font-medium text-foreground mb-1">No workflows yet</h3>
+              <h3 className="text-base font-medium text-foreground mb-1">No schedules yet</h3>
               <p className="text-sm text-muted-foreground mb-5 max-w-sm">
-                Create a workflow to schedule your agent, or ask in chat: &quot;Create a weekly report workflow&quot;.
+                Create a schedule for your agent, or ask in chat: &quot;Schedule a weekly report&quot;.
               </p>
               <button
                 onClick={() => !atLimit && setShowCreate(true)}
@@ -445,7 +469,7 @@ export function WorkflowsPage() {
                     : 'bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer',
                 )}
               >
-                <Plus className="w-4 h-4" /> Create your first workflow
+                <Plus className="w-4 h-4" /> Create your first schedule
               </button>
             </div>
           )}
@@ -539,7 +563,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
     if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
-    if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a workflow.'); return; }
+    if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -566,7 +590,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
       }
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : (isEdit ? 'Failed to update workflow' : 'Failed to create workflow'));
+      setError(err instanceof Error ? err.message : (isEdit ? 'Failed to update schedule' : 'Failed to create schedule'));
     } finally {
       setBusy(false);
     }
@@ -597,8 +621,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-border shrink-0">
-          <h2 className="text-base font-semibold text-foreground">{isEdit ? `Edit Workflow: ${editMode!.name}` : 'Create Workflow'}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a cron. You can also create workflows via chat.'}</p>
+          <h2 className="text-base font-semibold text-foreground">{isEdit ? `Edit Schedule: ${editMode!.name}` : 'Create Schedule'}</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a cron. You can also create schedules via chat.'}</p>
         </div>
 
         <form onSubmit={submit} className="flex flex-col flex-1 min-h-0">
@@ -608,7 +632,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
             )}
 
             <div>
-              <label htmlFor="wf-name" className="block text-sm font-medium text-foreground mb-1.5">Workflow Name <span className="text-destructive">*</span></label>
+              <label htmlFor="wf-name" className="block text-sm font-medium text-foreground mb-1.5">Schedule Name <span className="text-destructive">*</span></label>
               <input id="wf-name" name="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="weekly-sales-report" disabled={isEdit} className={cn(inputClass, isEdit && 'opacity-50 cursor-not-allowed')} />
             </div>
 
@@ -641,7 +665,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
                 {isPrivilegedUser() && <Button type="button" variant="secondary" onClick={() => setCreatingAccount(true)} isDisabled={loadingAccounts}>Create new</Button>}
               </div>
               {accountsError && <p role="alert" className="mt-1 text-xs text-destructive">{accountsError}</p>}
-              {!loadingAccounts && !accountsError && accounts.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Create a service account to schedule this workflow.</p>}
+              {!loadingAccounts && !accountsError && accounts.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Create a service account to use with this schedule.</p>}
             </div>
 
             {/* Consent & Auto-Approve */}
@@ -800,8 +824,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
 
           <div className="px-6 py-3 border-t border-border flex justify-end gap-2 bg-secondary/20 shrink-0">
             <button type="button" onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">Cancel</button>
-            <button type="submit" disabled={busy || !accounts.includes(sa) || needsApproval} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={needsApproval ? 'Accept both consent and auto-approve to create workflow' : undefined}>
-              {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Workflow')}
+            <button type="submit" disabled={busy || !accounts.includes(sa) || needsApproval} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={needsApproval ? 'Accept both consent and auto-approve to create a schedule' : undefined}>
+              {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Schedule')}
             </button>
           </div>
         </form>
