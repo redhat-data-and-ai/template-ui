@@ -72,7 +72,7 @@ export function ServiceAccountsPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="shrink-0 border-b border-border bg-card/60 backdrop-blur-sm px-6 py-3">
-        <div className="max-w-4xl mx-auto flex min-h-8.5 items-center justify-between gap-3">
+        <div className="max-w-4xl mx-auto flex min-h-8.5 flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link to="/workflows" aria-label="Back to Workflow Schedules" className="inline-flex items-center justify-center rounded-md p-1.5 text-muted-foreground! no-underline! hover:bg-secondary/50 hover:text-foreground!">
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />

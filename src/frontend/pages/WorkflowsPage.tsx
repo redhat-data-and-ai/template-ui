@@ -436,6 +436,11 @@ export function WorkflowsPage() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
+  const refreshFromServer = () => {
+    acknowledgedStatuses.current.clear();
+    void refresh();
+  };
+
   const atLimit = quota !== null && !quota.can_create;
 
   return (
@@ -457,7 +462,7 @@ export function WorkflowsPage() {
                 Service Accounts
               </Link>
             )}
-            <Button variant="plain" size="sm" onClick={() => refresh()} aria-label="Refresh" className="!p-1.5">
+            <Button variant="plain" size="sm" onClick={refreshFromServer} aria-label="Refresh" className="!p-1.5">
               <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} aria-hidden="true" />
             </Button>
             {quota && quota.limit > 0 && (
