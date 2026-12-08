@@ -172,7 +172,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           }
         }
         const cappedWorkflows = [...workflowBuckets.values()].flatMap((bucket) =>
-          bucket.slice(0, 10),
+          bucket.slice(0, 20),
         );
         const filtered = [...regularChats, ...cappedWorkflows];
 
