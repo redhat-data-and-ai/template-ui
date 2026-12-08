@@ -33,9 +33,9 @@ test-unit:
       - node-default
     policy: pull-push
     paths:
-      - node_modules/
+      - .npm/
   script:
-    - npm ci
+    - npm ci --cache .npm --prefer-offline
     - npm run test:coverage
   artifacts:
     when: always
