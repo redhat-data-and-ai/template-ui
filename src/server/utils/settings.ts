@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
@@ -533,10 +533,11 @@ export function getSettings(): UISettings {
   const appRoot = resolve(__dirname, "../../..");
   const explicitPath = process.env.UI_CONFIG_PATH;
 
+  const canonicalRoot = realpathSync(appRoot);
   let configPath: string;
   if (explicitPath) {
     configPath = resolve(appRoot, explicitPath);
-    if (!configPath.startsWith(appRoot + "/") && configPath !== appRoot) {
+    if (!configPath.startsWith(canonicalRoot + "/") && configPath !== canonicalRoot) {
       throw new Error(
         `Config path escapes application root: ${explicitPath}`,
       );
@@ -546,6 +547,13 @@ export function getSettings(): UISettings {
         `Config file not found: ${configPath}. Mount config/ui at /opt/app-root/src/config`,
       );
     }
+    const canonicalConfig = realpathSync(configPath);
+    if (!canonicalConfig.startsWith(canonicalRoot + "/")) {
+      throw new Error(
+        `Config path escapes application root via symlink: ${explicitPath}`,
+      );
+    }
+    configPath = canonicalConfig;
   } else {
     configPath = resolve(appRoot, "config/ui/settings.yaml");
   }
