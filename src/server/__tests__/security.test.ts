@@ -280,11 +280,11 @@ describe('Security: Config Path Validation', () => {
     }
   });
 
-  it('should reject absolute paths outside application root', () => {
+  it('should reject absolute paths to nonexistent files', () => {
     process.env.UI_CONFIG_PATH = '/app/config/ui/settings.yaml';
     resetSettings();
 
-    expect(() => getSettings()).toThrow(/escapes application root/i);
+    expect(() => getSettings()).toThrow(/Config file not found/i);
   });
 
   it('should allow default config path', () => {

@@ -1,11 +1,11 @@
 # Base image for  UI - config loaded from volume mount
 #
 # Expected volume mount:
-#   - /opt/app-root/src/config/ui/ (PVC or ConfigMap)
+#   - /app/config/ui/ (PVC)
 #   - Must contain: settings.yaml
 #
-# Build: podman build -f Containerfile -t ai-template-ui:v1.0.0 .
-# Run:   podman run -v /path/to/config:/opt/app-root/src/config/ui:ro ai-template-ui:v1.0.0
+# Build: podman build -f Containerfile.base -t ai-template-ui:v1.0.0 .
+# Run:   podman run -v /path/to/config:/app/config/ui:ro -e UI_CONFIG_PATH=/app/config/ui/settings.yaml ai-template-ui:v1.0.0
 
 # Pin at minor level, not patch. Patch-level Hummingbird tags are frozen and do
 # not receive security rebuilds: 24.18.0-builder still ships
@@ -41,10 +41,9 @@ USER 1001
 COPY --chown=1001:0 entrypoint.sh ./
 RUN chmod +x entrypoint.sh && npm ci && npm run build
 
-# Config will be mounted here at runtime from PVC/ConfigMap.
-# The code defaults to config/ui/settings.yaml relative to appRoot, so
-# UI_CONFIG_PATH is only needed when mounting at a non-standard location.
-ENV UI_CONFIG_PATH=config/ui/settings.yaml
+# Config will be mounted here at runtime from PVC
+# Override UI_CONFIG_PATH in deployment.yaml if using a custom mount location
+ENV UI_CONFIG_PATH=/app/config/ui/settings.yaml
 
 ENTRYPOINT ["./entrypoint.sh"]
 CMD ["node", "dist/server/index.js"]
