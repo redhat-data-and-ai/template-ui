@@ -530,24 +530,24 @@ let _agentName: string | null = null;
 export function getSettings(): UISettings {
   if (_settings) return _settings;
 
+  const appRoot = resolve(__dirname, "../../..");
   const explicitPath = process.env.UI_CONFIG_PATH;
-  const configPath =
-    explicitPath ||
-    resolve(__dirname, "../../../config/ui/settings.yaml");
 
+  let configPath: string;
   if (explicitPath) {
-    const appRoot = resolve(__dirname, "../../..");
-    const resolved = resolve(appRoot, explicitPath);
-    if (!resolved.startsWith(appRoot + "/") && resolved !== appRoot) {
+    configPath = resolve(appRoot, explicitPath);
+    if (!configPath.startsWith(appRoot + "/") && configPath !== appRoot) {
       throw new Error(
         `Config path escapes application root: ${explicitPath}`,
       );
     }
-    if (!existsSync(resolved)) {
+    if (!existsSync(configPath)) {
       throw new Error(
-        `Config file not found: ${resolved}. Mount config/ui at /opt/app-root/src/config`,
+        `Config file not found: ${configPath}. Mount config/ui at /opt/app-root/src/config`,
       );
     }
+  } else {
+    configPath = resolve(appRoot, "config/ui/settings.yaml");
   }
 
   const fromFile = loadYaml(configPath);
