@@ -20,9 +20,6 @@ export interface NotificationConfig {
   on_approval?: boolean;
   channels?: string[];
   email_recipients?: string;
-  slack_webhook_url?: string;
-  slack_channel?: string;
-  slack_bot_token?: string;
 }
 
 export interface WorkflowSummary {

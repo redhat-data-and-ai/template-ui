@@ -520,11 +520,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState('');
 
-  const [slackEnabled, setSlackEnabled] = useState(false);
-  const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
-  const [slackChannel, setSlackChannel] = useState('');
-  const [slackBotToken, setSlackBotToken] = useState('');
-
   const [inAppEnabled, setInAppEnabled] = useState(true);
 
   const [busy, setBusy] = useState(false);
@@ -542,7 +537,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const buildNotificationConfig = (): NotificationConfig => {
     const channels: string[] = [];
     if (emailEnabled) channels.push('email');
-    if (slackEnabled) channels.push('slack');
     if (inAppEnabled) channels.push('in_app');
     return {
       on_success: notifySuccess,
@@ -551,9 +545,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
       on_approval: notifyApproval,
       channels,
       email_recipients: emailEnabled ? emailRecipients : undefined,
-      slack_webhook_url: slackEnabled ? slackWebhookUrl || undefined : undefined,
-      slack_channel: slackEnabled ? slackChannel || undefined : undefined,
-      slack_bot_token: slackEnabled ? slackBotToken || undefined : undefined,
     };
   };
 
@@ -575,10 +566,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
       const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
       const invalid = emails.filter(e => !isValidEmail(e));
       if (invalid.length) { setError(`Invalid email address: ${invalid.join(', ')}`); return; }
-    }
-    if (slackEnabled && !slackWebhookUrl.trim()) {
-      setError('Slack webhook URL is required when Slack notifications are enabled.');
-      return;
     }
     setBusy(true);
     setError('');
@@ -807,31 +794,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       )}
                     </div>
 
-                    <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
-                      <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
-                        <input type="checkbox" checked={slackEnabled} onChange={(e) => setSlackEnabled(e.target.checked)} className={checkboxClass} /> Slack
-                      </label>
-                      {slackEnabled && (
-                        <div className="ml-6 space-y-2 mt-1">
-                          <div>
-                            <label htmlFor="wf-slack-webhook" className="block text-[11px] text-muted-foreground mb-0.5">Webhook URL</label>
-                            <input id="wf-slack-webhook" value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/T.../B.../xxx" className={`${inputClass} text-xs font-mono`} />
-                          </div>
-                          <div>
-                            <label htmlFor="wf-slack-channel" className="block text-[11px] text-muted-foreground mb-0.5">Channel</label>
-                            <input id="wf-slack-channel" value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)} placeholder="#workflow-alerts" className={`${inputClass} text-xs`} />
-                          </div>
-                          <div>
-                            <label htmlFor="wf-slack-token" className="block text-[11px] text-muted-foreground mb-0.5">Bot Token (optional, for rich messages)</label>
-                            <input id="wf-slack-token" type="password" value={slackBotToken} onChange={(e) => setSlackBotToken(e.target.value)} placeholder="xoxb-..." className={`${inputClass} text-xs font-mono`} />
-                          </div>
-                          <p className="text-[11px] text-muted-foreground">
-                            Create a Slack app at <span className="text-primary">api.slack.com/apps</span>, enable Incoming Webhooks, and add the webhook URL above.
-                            For rich messages with actions, also add a Bot Token (OAuth &amp; Permissions &gt; Bot User OAuth Token).
-                          </p>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
               )}
