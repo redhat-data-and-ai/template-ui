@@ -97,6 +97,7 @@ export interface WorkflowDetail {
   retries: number;
   auto_approve: boolean;
   paused: boolean;
+  notification?: NotificationConfig;
 }
 
 export async function getWorkflow(id: string): Promise<WorkflowDetail> {

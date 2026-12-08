@@ -330,7 +330,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
   const [detail, setDetail] = useState<{
     name: string; cron: string; prompt: string; description: string;
     service_account: string; timeout_minutes: number; retries: number;
-    auto_approve?: boolean;
+    auto_approve?: boolean; notification?: NotificationConfig;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -347,6 +347,7 @@ function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () 
           timeout_minutes: d.timeout_minutes,
           retries: d.retries,
           auto_approve: d.auto_approve,
+          notification: d.notification,
         });
       })
       .catch((err) => {
@@ -546,7 +547,7 @@ export function WorkflowsPage() {
 function CreateModal({ onClose, onCreated, editMode }: {
   onClose: () => void;
   onCreated: () => void;
-  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean };
+  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig };
 }) {
   const isEdit = !!editMode;
   const [name, setName] = useState(editMode?.name || '');
@@ -566,15 +567,17 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
-  const [notifySuccess, setNotifySuccess] = useState(true);
-  const [notifyFailure, setNotifyFailure] = useState(true);
-  const [notifyTimeout, setNotifyTimeout] = useState(true);
-  const [notifyApproval, setNotifyApproval] = useState(false);
+  const editNotif = editMode?.notification;
+  const editChannels = editNotif?.channels ?? [];
+  const [notifySuccess, setNotifySuccess] = useState(editNotif?.on_success ?? true);
+  const [notifyFailure, setNotifyFailure] = useState(editNotif?.on_failure ?? true);
+  const [notifyTimeout, setNotifyTimeout] = useState(editNotif?.on_timeout ?? true);
+  const [notifyApproval, setNotifyApproval] = useState(editNotif?.on_approval ?? false);
 
-  const [emailEnabled, setEmailEnabled] = useState(false);
-  const [emailRecipients, setEmailRecipients] = useState('');
+  const [emailEnabled, setEmailEnabled] = useState(editChannels.includes('email'));
+  const [emailRecipients, setEmailRecipients] = useState(editNotif?.email_recipients ?? '');
 
-  const [inAppEnabled, setInAppEnabled] = useState(true);
+  const [inAppEnabled, setInAppEnabled] = useState(editChannels.includes('in_app') || !isEdit);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
