@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@patternfly/react-core';
 import {
   ArrowLeft, Workflow, Plus, Play, Pause, Trash2, RefreshCw, Clock,
-  ChevronDown, ChevronRight, CheckCircle2, XCircle, AlertCircle, Bell, Pencil,
+  ChevronDown, ChevronRight, CheckCircle2, XCircle, AlertCircle, Bell, History, Pencil,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ServiceAccountForm } from '../components/ServiceAccountForm';
@@ -49,6 +49,18 @@ function relativeTime(d?: string | null): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function formatDuration(startTime: string, closeTime?: string | null): string | undefined {
+  const start = parseDate(startTime);
+  const end = parseDate(closeTime);
+  if (!start || !end || end < start) return;
+  const seconds = Math.round((end.getTime() - start.getTime()) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours > 0) return `${hours}h ${minutes % 60}m`;
+  if (minutes > 0) return `${minutes}m ${seconds % 60}s`;
+  return `${seconds}s`;
+}
+
 function statusIcon(status: string) {
   const s = status.toLowerCase();
   if (s.includes('completed') || s.includes('2')) return <CheckCircle2 className="w-3.5 h-3.5 text-green-400" />;
@@ -74,7 +86,13 @@ function statusLabel(status: string): string {
   return status;
 }
 
-function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => Promise<void> }) {
+type ScheduleStatus = 'active' | 'paused';
+type ScheduleStatusChange = { id: string; status: ScheduleStatus };
+
+function WorkflowCard({ wf, onAction }: {
+  wf: WorkflowSummary;
+  onAction: (statusChange?: ScheduleStatusChange) => Promise<void>;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
@@ -110,14 +128,18 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => P
     };
   }, [expanded, wf.name]);
 
-  const act = async (fn: (id: string) => Promise<void>, pending: string, success?: string) => {
+  const act = async (fn: (id: string) => Promise<void>, feedback: {
+    pending: string;
+    success?: string;
+    status?: ScheduleStatus;
+  }) => {
     setActionError('');
-    setActionStatus(pending);
+    setActionStatus(feedback.pending);
     setActionPending(true);
     try {
       await fn(wf.name);
-      await onAction();
-      setActionStatus(success ?? '');
+      await onAction(feedback.status ? { id: wf.id, status: feedback.status } : undefined);
+      setActionStatus(feedback.success ?? '');
     } catch (err) {
       setActionStatus('');
       setActionError(err instanceof Error ? err.message : 'Action failed');
@@ -171,15 +193,15 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => P
           </div>
         </button>
         <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Schedule actions">
-          <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" title="Run now" isDisabled={actionPending} onClick={() => act(triggerWorkflow, 'Requesting run…', 'Run requested.')}>
+          <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" title="Run now" isDisabled={actionPending} onClick={() => act(triggerWorkflow, { pending: 'Requesting run…', success: 'Run requested.' })}>
             <Play className="w-3.5 h-3.5" />
           </Button>
           {wf.status === 'active' ? (
-            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Pause" title="Pause schedule" isDisabled={actionPending} onClick={() => act(pauseWorkflow, 'Pausing schedule…')}>
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Pause" title="Pause schedule" isDisabled={actionPending} onClick={() => act(pauseWorkflow, { pending: 'Pausing schedule…', status: 'paused' })}>
               <Pause className="w-3.5 h-3.5" />
             </Button>
           ) : (
-            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Resume" title="Resume schedule" isDisabled={actionPending} onClick={() => act(resumeWorkflow, 'Resuming schedule…')}>
+            <Button variant="plain" size="sm" className="!p-1.5" aria-label="Resume" title="Resume schedule" isDisabled={actionPending} onClick={() => act(resumeWorkflow, { pending: 'Resuming schedule…', status: 'active' })}>
               <Play className="w-3.5 h-3.5 text-green-400" />
             </Button>
           )}
@@ -188,14 +210,23 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => P
           </Button>
           <Button
             variant="plain" size="sm" className="!p-1.5 hover:text-destructive" aria-label="Delete" isDisabled={actionPending}
-            onClick={() => { if (confirm('Delete this schedule?')) act(deleteWorkflow, 'Deleting schedule…'); }}
+            onClick={() => { if (confirm('Delete this schedule?')) act(deleteWorkflow, { pending: 'Deleting schedule…' }); }}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </Button>
         </div>
       </div>
 
-      {actionStatus && <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">{actionStatus}</p>}
+      <div role="status" className={actionStatus ? 'px-4 pb-3' : undefined}>
+        {actionStatus && (
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary/50 px-2 py-1 text-xs text-muted-foreground">
+            {actionPending
+              ? <Clock className="size-3 shrink-0" aria-hidden="true" />
+              : <CheckCircle2 className="size-3 shrink-0 text-green-400" aria-hidden="true" />}
+            {actionStatus}
+          </span>
+        )}
+      </div>
 
       {/* Action error banner */}
       {actionError && (
@@ -204,75 +235,80 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => P
         </div>
       )}
 
-      {/* Expanded: Notifications + Past Runs */}
       {expanded && (
-        <div className="border-t border-border">
+        <div className="grid gap-4 border-t border-border bg-secondary/15 p-4 sm:p-5">
           {runs.length > 0 && (
-            <div className="px-4 py-3 border-b border-border/50 bg-secondary/10">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <Bell className="w-3 h-3" /> Recent Notifications
-              </h4>
-              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+            <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+              <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 sm:px-5">
+                <Bell className="size-4 text-muted-foreground" aria-hidden="true" />
+                <h2 className="text-sm! font-semibold! text-foreground">Recent Notifications</h2>
+              </div>
+              <ul className="m-0! list-none! divide-y divide-border/60 p-0!">
                 {runs.slice(0, 5).map((run) => (
-                  <div key={run.run_id} className="flex items-center gap-2 text-xs">
+                  <li key={run.run_id} className="flex items-center gap-3 px-4! py-2.5! text-sm sm:px-5!">
                     {statusIcon(run.status)}
-                    <span className="text-muted-foreground">{relativeTime(run.start_time)}</span>
-                    <span className="text-foreground">
+                    <span className="min-w-0 flex-1 text-foreground">
                       {statusLabel(run.status) === 'Completed' && 'Workflow completed successfully'}
                       {statusLabel(run.status) === 'Failed' && 'Workflow failed'}
                       {statusLabel(run.status) === 'Running' && 'Workflow is running...'}
                       {statusLabel(run.status) === 'Canceled' && 'Workflow was canceled'}
                       {!['Completed', 'Failed', 'Running', 'Canceled'].includes(statusLabel(run.status)) && `Status: ${statusLabel(run.status)}`}
                     </span>
-                  </div>
+                    <span className="shrink-0 text-xs text-muted-foreground">{relativeTime(run.start_time)}</span>
+                  </li>
                 ))}
-              </div>
-            </div>
+              </ul>
+            </section>
           )}
 
-          <div className="px-4 py-3">
-            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">
-              Past Runs {runs.length > 0 && `(${runs.length})`}
-            </h4>
+          <section className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex items-center gap-2.5 border-b border-border px-4 py-3 sm:px-5">
+              <History className="size-4 text-muted-foreground" aria-hidden="true" />
+              <h2 className="text-sm! font-semibold! text-foreground">Past Runs {runs.length > 0 && (
+                <span className="ms-1 rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-muted-foreground">{runs.length}</span>
+              )}</h2>
+            </div>
             {loadingRuns && (
-              <div className="text-xs text-muted-foreground py-2">Loading runs...</div>
+              <p className="px-4! py-4! text-sm text-muted-foreground sm:px-5!">Loading runs…</p>
             )}
             {!loadingRuns && runs.length === 0 && (
-              <div className="text-xs text-muted-foreground py-2">No runs yet. Click the play button to trigger a run.</div>
+              <p className="px-4! py-4! text-sm text-muted-foreground sm:px-5!">No runs yet. Choose Run now to start one.</p>
             )}
             {!loadingRuns && runs.length > 0 && (
               <div className="overflow-x-auto">
-                <table className="w-full text-xs">
+                <table className="w-full min-w-[34rem] text-sm" aria-label="Past runs">
                   <thead>
-                    <tr className="text-muted-foreground border-b border-border/50">
-                      <th className="text-left py-1.5 pr-4 font-medium">Status</th>
-                      <th className="text-left py-1.5 pr-4 font-medium">Run ID</th>
-                      <th className="text-left py-1.5 pr-4 font-medium">Started</th>
-                      <th className="text-left py-1.5 font-medium">Duration</th>
+                    <tr className="border-b border-border bg-secondary/30 text-xs text-muted-foreground">
+                      <th scope="col" className="px-4! py-2.5! text-left! font-medium! sm:px-5!">Status</th>
+                      <th scope="col" className="px-4! py-2.5! text-left! font-medium!">Run ID</th>
+                      <th scope="col" className="px-4! py-2.5! text-left! font-medium!">Started</th>
+                      <th scope="col" className="px-4! py-2.5! text-right! font-medium! sm:px-5!">Duration</th>
                     </tr>
                   </thead>
                   <tbody>
                     {runs.map((run) => {
-                      const duration = run.close_time && run.start_time
-                        ? `${Math.round((new Date(run.close_time).getTime() - new Date(run.start_time).getTime()) / 1000)}s`
-                        : statusLabel(run.status) === 'Running' ? 'in progress' : '--';
+                      const label = statusLabel(run.status);
+                      const duration = formatDuration(run.start_time, run.close_time)
+                        ?? (label === 'Running' ? 'In progress' : '—');
                       return (
-                        <tr key={run.run_id} className="border-b border-border/30 last:border-0">
-                          <td className="py-1.5 pr-4">
-                            <div className="flex items-center gap-1.5">
+                        <tr key={run.run_id} className="border-b border-border/60 last:border-0 hover:bg-secondary/25">
+                          <td className="px-4! py-3! whitespace-nowrap sm:px-5!">
+                            <div className="flex items-center gap-2 font-medium">
                               {statusIcon(run.status)}
                               <span className={cn(
-                                statusLabel(run.status) === 'Completed' && 'text-green-400',
-                                statusLabel(run.status) === 'Failed' && 'text-red-400',
-                                statusLabel(run.status) === 'Running' && 'text-blue-400',
+                                label === 'Completed' && 'text-green-400',
+                                label === 'Failed' && 'text-red-400',
+                                label === 'Running' && 'text-blue-400',
                               )}>
-                                {statusLabel(run.status)}
+                                {label}
                               </span>
                             </div>
                           </td>
-                          <td className="py-1.5 pr-4 font-mono text-muted-foreground">{run.run_id.slice(0, 20)}...</td>
-                          <td className="py-1.5 pr-4 text-muted-foreground">{formatDate(run.start_time)}</td>
-                          <td className="py-1.5 text-muted-foreground">{duration}</td>
+                          <td className="px-4! py-3! whitespace-nowrap font-mono text-xs text-muted-foreground" title={run.run_id}>
+                            {run.run_id.length > 20 ? `${run.run_id.slice(0, 20)}…` : run.run_id}
+                          </td>
+                          <td className="px-4! py-3! whitespace-nowrap text-muted-foreground">{formatDate(run.start_time)}</td>
+                          <td className="px-4! py-3! text-right! whitespace-nowrap tabular-nums text-muted-foreground sm:px-5!">{duration}</td>
                         </tr>
                       );
                     })}
@@ -280,7 +316,7 @@ function WorkflowCard({ wf, onAction }: { wf: WorkflowSummary; onAction: () => P
                 </table>
               </div>
             )}
-          </div>
+          </section>
         </div>
       )}
       {editing && (
@@ -363,20 +399,33 @@ export function WorkflowsPage() {
   const [quota, setQuota] = useState<WorkflowQuota | null>(null);
 
   const latestRequest = useRef(0);
-  const refresh = useCallback(async () => {
+  const acknowledgedStatuses = useRef(new Map<string, ScheduleStatus>());
+  const refresh = useCallback(async (statusChange?: ScheduleStatusChange) => {
     const requestId = ++latestRequest.current;
+    if (statusChange) {
+      const { id, status } = statusChange;
+      acknowledgedStatuses.current.set(id, status);
+      setWorkflows(current => current.map(wf => wf.id === id ? { ...wf, status } : wf));
+    }
     setLoading(true);
     setError('');
     try {
       const [result, q] = await Promise.all([listWorkflows(), getWorkflowQuota()]);
       if (requestId === latestRequest.current) {
-        setWorkflows(result);
+        const remaining = new Map<string, ScheduleStatus>();
+        const schedules = result.map(wf => {
+          const status = acknowledgedStatuses.current.get(wf.id);
+          if (!status || status === wf.status) return wf;
+          remaining.set(wf.id, status);
+          return { ...wf, status };
+        });
+        acknowledgedStatuses.current = remaining;
+        setWorkflows(schedules);
         setQuota(q);
       }
     } catch (err) {
       if (requestId === latestRequest.current) {
         setError(err instanceof Error ? err.message : 'Failed to load schedules');
-        setWorkflows([]);
       }
     } finally {
       if (requestId === latestRequest.current) {
@@ -408,7 +457,7 @@ export function WorkflowsPage() {
                 Service Accounts
               </Link>
             )}
-            <Button variant="plain" size="sm" onClick={refresh} aria-label="Refresh" className="!p-1.5">
+            <Button variant="plain" size="sm" onClick={() => refresh()} aria-label="Refresh" className="!p-1.5">
               <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} aria-hidden="true" />
             </Button>
             {quota && quota.limit > 0 && (
