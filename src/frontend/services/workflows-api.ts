@@ -52,13 +52,14 @@ export interface WorkflowRun {
 const base = (): string => buildAppPath('/api/workflows');
 
 async function wfFetch(path: string, init?: RequestInit): Promise<Response> {
+  const { authenticatedFetch } = await import('./authenticated-fetch');
   const method = init?.method?.toUpperCase() || 'GET';
   const needsContentType = method !== 'GET' && method !== 'HEAD' && method !== 'DELETE';
   const headers: Record<string, string> = { ...(init?.headers as Record<string, string>) };
   if (needsContentType) {
     headers['Content-Type'] = 'application/json';
   }
-  return fetch(path, { ...init, headers });
+  return authenticatedFetch(path, { ...init, headers, credentials: 'include' });
 }
 
 async function checkToolError(res: Response, fallback: string): Promise<void> {

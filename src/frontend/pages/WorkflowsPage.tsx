@@ -442,6 +442,14 @@ export function WorkflowsPage() {
     void refresh();
   };
 
+  // Proactive token refresh every 4 minutes to prevent 401 on long sessions
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetch('/auth/refresh', { credentials: 'include' }).catch(() => {});
+    }, 4 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
   const atLimit = quota !== null && !quota.can_create;
 
   return (
