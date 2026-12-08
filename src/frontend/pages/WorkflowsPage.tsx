@@ -520,11 +520,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [emailRecipients, setEmailRecipients] = useState('');
 
-  const [slackEnabled, setSlackEnabled] = useState(false);
-  const [slackWebhookUrl, setSlackWebhookUrl] = useState('');
-  const [slackChannel, setSlackChannel] = useState('');
-  const [slackBotToken, setSlackBotToken] = useState('');
-
   const [inAppEnabled, setInAppEnabled] = useState(true);
 
   const [busy, setBusy] = useState(false);
@@ -539,19 +534,19 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return () => { current = false; };
   }, []);
 
-  const buildNotificationConfig = (): NotificationConfig => ({
-    on_success: notifySuccess,
-    on_failure: notifyFailure,
-    on_timeout: notifyTimeout,
-    on_approval: notifyApproval,
-    email_enabled: emailEnabled,
-    email_recipients: emailRecipients || undefined,
-    slack_enabled: slackEnabled,
-    slack_webhook_url: slackWebhookUrl || undefined,
-    slack_channel: slackChannel || undefined,
-    slack_bot_token: slackBotToken || undefined,
-    in_app_enabled: inAppEnabled,
-  });
+  const buildNotificationConfig = (): NotificationConfig => {
+    const channels: string[] = [];
+    if (emailEnabled) channels.push('email');
+    if (inAppEnabled) channels.push('in_app');
+    return {
+      on_success: notifySuccess,
+      on_failure: notifyFailure,
+      on_timeout: notifyTimeout,
+      on_approval: notifyApproval,
+      channels,
+      email_recipients: emailEnabled ? emailRecipients : undefined,
+    };
+  };
 
   const parseNumber = (value: string, fallback: number): number => {
     if (!value.trim()) return fallback;
@@ -559,11 +554,19 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return Number.isNaN(n) ? fallback : n;
   };
 
+  const isValidEmail = (email: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
     if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
     if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
+    if (emailEnabled) {
+      const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
+      if (!emails.length) { setError('At least one email recipient is required when email notifications are enabled.'); return; }
+      const invalid = emails.filter(e => !isValidEmail(e));
+      if (invalid.length) { setError(`Invalid email address: ${invalid.join(', ')}`); return; }
+    }
     setBusy(true);
     setError('');
     try {
@@ -784,38 +787,16 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       {emailEnabled && (
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
-                            <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
-                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
+                            <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated) <span className="text-destructive">*</span></label>
+                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs ${emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) ? 'border-destructive' : ''}`} />
+                            {emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) && (
+                              <p className="text-[10px] text-destructive mt-0.5">One or more email addresses are invalid</p>
+                            )}
                           </div>
                         </div>
                       )}
                     </div>
 
-                    <div className="rounded-lg border border-border/40 p-2.5 space-y-2">
-                      <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
-                        <input type="checkbox" checked={slackEnabled} onChange={(e) => setSlackEnabled(e.target.checked)} className={checkboxClass} /> Slack
-                      </label>
-                      {slackEnabled && (
-                        <div className="ml-6 space-y-2 mt-1">
-                          <div>
-                            <label htmlFor="wf-slack-webhook" className="block text-[11px] text-muted-foreground mb-0.5">Webhook URL</label>
-                            <input id="wf-slack-webhook" value={slackWebhookUrl} onChange={(e) => setSlackWebhookUrl(e.target.value)} placeholder="https://hooks.slack.com/services/T.../B.../xxx" className={`${inputClass} text-xs font-mono`} />
-                          </div>
-                          <div>
-                            <label htmlFor="wf-slack-channel" className="block text-[11px] text-muted-foreground mb-0.5">Channel</label>
-                            <input id="wf-slack-channel" value={slackChannel} onChange={(e) => setSlackChannel(e.target.value)} placeholder="#workflow-alerts" className={`${inputClass} text-xs`} />
-                          </div>
-                          <div>
-                            <label htmlFor="wf-slack-token" className="block text-[11px] text-muted-foreground mb-0.5">Bot Token (optional, for rich messages)</label>
-                            <input id="wf-slack-token" type="password" value={slackBotToken} onChange={(e) => setSlackBotToken(e.target.value)} placeholder="xoxb-..." className={`${inputClass} text-xs font-mono`} />
-                          </div>
-                          <p className="text-[11px] text-muted-foreground">
-                            Create a Slack app at <span className="text-primary">api.slack.com/apps</span>, enable Incoming Webhooks, and add the webhook URL above.
-                            For rich messages with actions, also add a Bot Token (OAuth &amp; Permissions &gt; Bot User OAuth Token).
-                          </p>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
               )}
