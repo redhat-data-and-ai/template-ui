@@ -18,13 +18,8 @@ export interface NotificationConfig {
   on_failure?: boolean;
   on_timeout?: boolean;
   on_approval?: boolean;
-  email_enabled?: boolean;
+  channels?: string[];
   email_recipients?: string;
-  slack_enabled?: boolean;
-  slack_webhook_url?: string;
-  slack_channel?: string;
-  slack_bot_token?: string;
-  in_app_enabled?: boolean;
 }
 
 export interface WorkflowSummary {
