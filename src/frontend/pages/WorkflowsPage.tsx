@@ -539,19 +539,23 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return () => { current = false; };
   }, []);
 
-  const buildNotificationConfig = (): NotificationConfig => ({
-    on_success: notifySuccess,
-    on_failure: notifyFailure,
-    on_timeout: notifyTimeout,
-    on_approval: notifyApproval,
-    email_enabled: emailEnabled,
-    email_recipients: emailRecipients || undefined,
-    slack_enabled: slackEnabled,
-    slack_webhook_url: slackWebhookUrl || undefined,
-    slack_channel: slackChannel || undefined,
-    slack_bot_token: slackBotToken || undefined,
-    in_app_enabled: inAppEnabled,
-  });
+  const buildNotificationConfig = (): NotificationConfig => {
+    const channels: string[] = [];
+    if (emailEnabled) channels.push('email');
+    if (slackEnabled) channels.push('slack');
+    if (inAppEnabled) channels.push('in_app');
+    return {
+      on_success: notifySuccess,
+      on_failure: notifyFailure,
+      on_timeout: notifyTimeout,
+      on_approval: notifyApproval,
+      channels,
+      email_recipients: emailEnabled ? emailRecipients : undefined,
+      slack_webhook_url: slackEnabled ? slackWebhookUrl || undefined : undefined,
+      slack_channel: slackEnabled ? slackChannel || undefined : undefined,
+      slack_bot_token: slackEnabled ? slackBotToken || undefined : undefined,
+    };
+  };
 
   const parseNumber = (value: string, fallback: number): number => {
     if (!value.trim()) return fallback;
@@ -559,11 +563,23 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return Number.isNaN(n) ? fallback : n;
   };
 
+  const isValidEmail = (email: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
     if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
     if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
+    if (emailEnabled) {
+      if (!emailRecipients.trim()) { setError('Email recipients are required when email notifications are enabled.'); return; }
+      const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
+      const invalid = emails.filter(e => !isValidEmail(e));
+      if (invalid.length) { setError(`Invalid email address: ${invalid.join(', ')}`); return; }
+    }
+    if (slackEnabled && !slackWebhookUrl.trim()) {
+      setError('Slack webhook URL is required when Slack notifications are enabled.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -784,8 +800,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
                       {emailEnabled && (
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
-                            <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated)</label>
-                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" className={`${inputClass} text-xs`} />
+                            <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated) <span className="text-destructive">*</span></label>
+                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs`} />
                           </div>
                         </div>
                       )}
