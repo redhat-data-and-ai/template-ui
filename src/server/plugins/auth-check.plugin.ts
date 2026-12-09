@@ -198,7 +198,13 @@ async function authCheck(
       }
 
       const role = request.session.role;
-      const path = request.url.split("?")[0];
+      // Decode first: the router decodes wildcard paths, so "%65vals" must hit the same gate as "evals".
+      let path: string;
+      try {
+        path = decodeURIComponent(request.url.split("?")[0]).toLowerCase();
+      } catch {
+        return reply.code(400).send({ error: "bad_request", message: "Malformed URL." });
+      }
 
       if (role === "denied" || role == null) {
         return reply.code(403).send({

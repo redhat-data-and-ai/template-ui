@@ -102,4 +102,11 @@ describe("safePostLoginRedirect", () => {
     expect(safePostLoginRedirect("/auth/callback/oidc")).toBe("/");
     expect(safePostLoginRedirect("https://evil.example")).toBe("/");
   });
+
+  it("rejects control characters and backslashes that browsers normalise into //host", () => {
+    expect(safePostLoginRedirect("/\t/evil.com")).toBe("/");
+    expect(safePostLoginRedirect("/\n/evil.com")).toBe("/");
+    expect(safePostLoginRedirect("/\\evil.com")).toBe("/");
+    expect(safePostLoginRedirect("/ok\\..\\x")).toBe("/");
+  });
 });

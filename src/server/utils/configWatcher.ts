@@ -1,5 +1,5 @@
 import { watchFile, unwatchFile } from 'node:fs';
-import { resetSettings, getSettings } from './settings.js';
+import { resetSettings, getSettings, restoreSettings } from './settings.js';
 
 let debounceTimer: NodeJS.Timeout | null = null;
 let watchedPath: string | null = null;
@@ -39,6 +39,7 @@ export function watchConfig(
     debounceTimer = setTimeout(() => {
       console.log(`[ConfigWatcher] Config file changed, reloading settings...`);
 
+      const previous = getSettings();
       try {
         // Clear cached settings
         resetSettings();
@@ -51,6 +52,7 @@ export function watchConfig(
         // Notify caller
         onReload(newSettings);
       } catch (error) {
+        restoreSettings(previous);
         console.error('[ConfigWatcher] Failed to reload settings:', error);
         console.error('[ConfigWatcher] Keeping previous settings');
       }

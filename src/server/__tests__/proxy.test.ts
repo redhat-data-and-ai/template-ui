@@ -256,6 +256,33 @@ describe('ALL /api/proxy/agent/* (generic pass-through)', () => {
     expect(body).toHaveProperty('messages');
   });
 
+  it.each([
+    // light-my-request normalises literal/%2e dot segments before routing, so only
+    // encoded separators reach the handler in tests; the dot-segment check guards raw requests.
+    '/api/proxy/agent/threads%2f..%2fevals',
+    '/api/proxy/agent/threads%5cx',
+  ])('rejects traversal / encoded separators: %s', async (url) => {
+    const fetchMock = stubFetch(okJson({}));
+    const server = await buildTestServer();
+    const res = await server.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid or missing thread_id on the stream route', async () => {
+    const fetchMock = stubFetch(okJson({}));
+    const server = await buildTestServer();
+    for (const payload of [{ message: 'hi' }, { message: 'hi', thread_id: 'a/../../evals' }]) {
+      const res = await server.inject({
+        method: 'POST',
+        url: '/api/proxy/agent/v1/stream',
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('forwards a 404 from the agent as-is', async () => {
     vi.stubGlobal(
       'fetch',

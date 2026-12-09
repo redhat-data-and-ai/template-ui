@@ -395,4 +395,12 @@ quick_prompts:
       "Config validation error: quick_prompts entries must be non-empty strings",
     );
   });
+
+  it("does not cache an invalid config when validation fails", () => {
+    process.env.UI_CONFIG_PATH = testConfigPath;
+    writeFileSync(testConfigPath, "agent:\n  timeout_ms: -1\n");
+    expect(() => getSettings()).toThrow(/timeout_ms/);
+    // A second call must re-validate (and throw again), not return the bad object.
+    expect(() => getSettings()).toThrow(/timeout_ms/);
+  });
 });
