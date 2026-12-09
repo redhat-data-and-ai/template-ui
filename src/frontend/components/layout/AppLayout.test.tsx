@@ -364,3 +364,69 @@ describe('AppLayout — project thread hydration', () => {
     expect(getThreadsByProject).toHaveBeenCalledWith('p1');
   });
 });
+
+describe('AppLayout — startup history loading', () => {
+  const originalUserData = window.USER_DATA;
+
+  beforeEach(() => {
+    mocks.getProjects.mockReset();
+    mocks.getThreadsByProject.mockReset();
+    mocks.getProjects.mockResolvedValue([]);
+    mocks.getThreadsByProject.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    window.USER_DATA = originalUserData;
+  });
+
+  it('falls back to the subject claim when there is no preferred username', async () => {
+    window.USER_DATA = { ...originalUserData, preferred_username: undefined, sub: 'sub-123' };
+    vi.mocked(getAllThreadsByUserId).mockResolvedValueOnce([]);
+    const store = createTestStore();
+    renderLayout(store);
+
+    await waitFor(() => {
+      expect(store.getState().chats.threadsListHydrated).toBe(true);
+    });
+    expect(getAllThreadsByUserId).toHaveBeenCalledWith('sub-123');
+  });
+
+  it('keeps only the latest 20 threads per workflow and all regular chats', async () => {
+    const nightly = Array.from({ length: 22 }, (_, i) => ({
+      id: `nightly-${i}`,
+      title: `Nightly ${i}`,
+      updatedAt: new Date(Date.UTC(2026, 0, 30 - i)).toISOString(),
+      source: 'temporal_workflow',
+      workflow_name: 'nightly',
+      workflow_status: 'success',
+    }));
+    const weekly = {
+      id: 'weekly-0',
+      title: 'Weekly',
+      updatedAt: '2026-01-15T00:00:00.000Z',
+      source: 'temporal_workflow',
+      workflow_name: 'weekly',
+      workflow_status: 'failed',
+    };
+    const regular = { id: 'regular-1', title: 'Regular', updatedAt: '2026-01-10T00:00:00.000Z' };
+    vi.mocked(getAllThreadsByUserId).mockResolvedValueOnce([...nightly, weekly, regular]);
+    const store = createTestStore();
+    renderLayout(store);
+
+    await waitFor(() => {
+      expect(store.getState().chats.threadsListHydrated).toBe(true);
+    });
+    const chats = store.getState().chats.chats;
+    const ids = chats.map((c) => c.id);
+    expect(ids.filter((id) => id.startsWith('nightly-'))).toEqual(
+      nightly.slice(0, 20).map((t) => t.id),
+    );
+    expect(ids).toContain('weekly-0');
+    expect(ids).toContain('regular-1');
+    expect(chats.find((c) => c.id === 'weekly-0')).toMatchObject({
+      workflow_name: 'weekly',
+      workflow_status: 'failed',
+      source: 'temporal_workflow',
+    });
+  });
+});

@@ -92,10 +92,10 @@ function statusLabel(status: string): string {
 type ScheduleStatus = 'active' | 'paused';
 type ScheduleStatusChange = { id: string; status: ScheduleStatus };
 
-function WorkflowCard({ wf, onAction }: {
+function WorkflowCard({ wf, onAction }: Readonly<{
   wf: WorkflowSummary;
   onAction: (statusChange?: ScheduleStatusChange) => Promise<void>;
-}) {
+}>) {
   const [expanded, setExpanded] = useState(false);
   const [runs, setRuns] = useState<WorkflowRun[]>([]);
   const [loadingRuns, setLoadingRuns] = useState(false);
@@ -195,7 +195,7 @@ function WorkflowCard({ wf, onAction }: {
             </div>
           </div>
         </button>
-        <div className="flex items-center gap-0.5 shrink-0" role="group" aria-label="Schedule actions">
+        <fieldset className="flex items-center gap-0.5 shrink-0 border-0 p-0 m-0 min-w-0" aria-label="Schedule actions">
           <Button variant="plain" size="sm" className="!p-1.5" aria-label="Run now" title="Run now" isDisabled={actionPending} onClick={() => act(triggerWorkflow, { pending: 'Requesting run…', success: 'Run requested.' })}>
             <Play className="w-3.5 h-3.5" />
           </Button>
@@ -217,10 +217,10 @@ function WorkflowCard({ wf, onAction }: {
           >
             <Trash2 className="w-3.5 h-3.5" />
           </Button>
-        </div>
+        </fieldset>
       </div>
 
-      <div role="status" className={actionStatus ? 'px-4 pb-3' : undefined}>
+      <output className={cn('block', actionStatus && 'px-4 pb-3')}>
         {actionStatus && (
           <span className="inline-flex items-center gap-1.5 rounded-md bg-secondary/50 px-2 py-1 text-xs text-muted-foreground">
             {actionPending
@@ -229,7 +229,7 @@ function WorkflowCard({ wf, onAction }: {
             {actionStatus}
           </span>
         )}
-      </div>
+      </output>
 
       {/* Action error banner */}
       {actionError && (
@@ -329,7 +329,7 @@ function WorkflowCard({ wf, onAction }: {
   );
 }
 
-function EditModal({ wf, onClose, onSaved }: { wf: WorkflowSummary; onClose: () => void; onSaved: () => void }) {
+function EditModal({ wf, onClose, onSaved }: Readonly<{ wf: WorkflowSummary; onClose: () => void; onSaved: () => void }>) {
   const [detail, setDetail] = useState<{
     name: string; cron: string; prompt: string; description: string;
     service_account: string; timeout_minutes: number; retries: number;
@@ -486,6 +486,7 @@ export function WorkflowsPage() {
               </span>
             )}
             <button
+              type="button"
               onClick={() => !atLimit && setShowCreate(true)}
               disabled={atLimit}
               title={atLimit ? `Schedule limit reached (${quota?.used}/${quota?.limit}). Delete an existing schedule to create a new one.` : 'Create a new schedule'}
@@ -526,6 +527,7 @@ export function WorkflowsPage() {
                 Create a schedule for your agent, or ask in chat: &quot;Schedule a weekly report&quot;.
               </p>
               <button
+                type="button"
                 onClick={() => !atLimit && setShowCreate(true)}
                 disabled={atLimit}
                 className={cn(
@@ -555,11 +557,44 @@ export function WorkflowsPage() {
   );
 }
 
-function CreateModal({ onClose, onCreated, editMode }: {
+function parseNumber(value: string, fallback: number): number {
+  if (!value.trim()) return fallback;
+  const n = Number(value);
+  return Number.isNaN(n) ? fallback : n;
+}
+
+function isValidEmail(email: string): boolean {
+  const trimmed = email.trim();
+  if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(trimmed)) return false;
+  const local = trimmed.split('@')[0];
+  if (local.startsWith('"') && local.endsWith('"') && local.length >= 3) return true;
+  return !/\.\./.test(local);
+}
+
+function emailRecipientsError(emailRecipients: string): string | undefined {
+  const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
+  if (!emails.length) return 'At least one email recipient is required when email notifications are enabled.';
+  const invalid = emails.filter(e => !isValidEmail(e));
+  return invalid.length ? `Invalid email address: ${invalid.join(', ')}` : undefined;
+}
+
+/** Default Array.prototype.sort order (UTF-16 code units), as an explicit comparator. */
+function compareCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+function submitLabel(busy: boolean, isEdit: boolean): string {
+  if (busy) return isEdit ? 'Saving...' : 'Creating...';
+  return isEdit ? 'Save Changes' : 'Create Schedule';
+}
+
+function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   onClose: () => void;
   onCreated: () => void;
   editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig };
-}) {
+}>) {
   const isEdit = !!editMode;
   const [name, setName] = useState(editMode?.name || '');
   const [description, setDescription] = useState(editMode?.description || '');
@@ -616,32 +651,18 @@ function CreateModal({ onClose, onCreated, editMode }: {
     };
   };
 
-  const parseNumber = (value: string, fallback: number): number => {
-    if (!value.trim()) return fallback;
-    const n = Number(value);
-    return Number.isNaN(n) ? fallback : n;
-  };
-
-  const isValidEmail = (email: string): boolean => {
-    const trimmed = email.trim();
-    if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(trimmed)) return false;
-    const local = trimmed.split('@')[0];
-    if (local.startsWith('"') && local.endsWith('"') && local.length >= 3) return true;
-    return !/\.\./.test(local);
+  const validationError = (): string | undefined => {
+    if (!name || !prompt || !cron) return 'Name, prompt, and cron are required.';
+    if (!accounts.includes(sa)) return 'Select a registered service account.';
+    if (retries < 1) return 'At least 1 retry is required.';
+    if (needsApproval) return 'Both consent and auto-approve must be accepted to create a schedule.';
+    return emailEnabled ? emailRecipientsError(emailRecipients) : undefined;
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
-    if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
-    if (retries < 1) { setError('At least 1 retry is required.'); return; }
-    if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
-    if (emailEnabled) {
-      const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
-      if (!emails.length) { setError('At least one email recipient is required when email notifications are enabled.'); return; }
-      const invalid = emails.filter(e => !isValidEmail(e));
-      if (invalid.length) { setError(`Invalid email address: ${invalid.join(', ')}`); return; }
-    }
+    const invalidInput = validationError();
+    if (invalidInput) { setError(invalidInput); return; }
     setBusy(true);
     setError('');
     try {
@@ -668,12 +689,14 @@ function CreateModal({ onClose, onCreated, editMode }: {
       }
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : (isEdit ? 'Failed to update schedule' : 'Failed to create schedule'));
+      const fallbackError = isEdit ? 'Failed to update schedule' : 'Failed to create schedule';
+      setError(err instanceof Error ? err.message : fallbackError);
     } finally {
       setBusy(false);
     }
   };
 
+  const hasInvalidEmail = emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e));
   const inputClass = "w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/40";
   const checkboxClass = "w-4 h-4 rounded border-border bg-background text-primary focus:ring-primary/40 accent-primary";
 
@@ -686,7 +709,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
         onClose={() => setCreatingAccount(false)}
       >
         <ServiceAccountForm onCancel={() => setCreatingAccount(false)} onSaved={account => {
-          setAccounts(current => current.includes(account) ? current : [...current, account].sort());
+          setAccounts(current => current.includes(account) ? current : [...current, account].sort(compareCodeUnits));
           setSa(account);
           setAccountsError('');
           setCreatingAccount(false);
@@ -761,13 +784,15 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     onChange={(e) => setConsentAccepted(e.target.checked)}
                     required
                     aria-required="true"
+                    aria-labelledby="wf-consent-label"
+                    aria-describedby="wf-consent-description"
                     className={checkboxClass + ' mt-0.5'}
                   />
                   <div>
-                    <span className="text-sm font-medium text-foreground">
+                    <span id="wf-consent-label" className="text-sm font-medium text-foreground">
                       I accept responsibility for automated execution by the Service Account <span className="text-destructive">*</span>
                     </span>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p id="wf-consent-description" className="text-[11px] text-muted-foreground mt-0.5">
                       This workflow will run automatically on the defined schedule using the
                       Service Account (SA) identity. I understand that the SA will execute agent
                       actions, invoke tools, and access resources on my behalf without manual
@@ -784,13 +809,15 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     disabled={!consentAccepted}
                     required
                     aria-required="true"
+                    aria-labelledby="wf-auto-approve-label"
+                    aria-describedby="wf-auto-approve-description"
                     className={checkboxClass + ' mt-0.5'}
                   />
                   <div>
-                    <span className={cn('text-sm font-medium', consentAccepted ? 'text-foreground' : 'text-muted-foreground')}>
+                    <span id="wf-auto-approve-label" className={cn('text-sm font-medium', consentAccepted ? 'text-foreground' : 'text-muted-foreground')}>
                       Auto-approve tool calls (headless mode)
                     </span>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                    <p id="wf-auto-approve-description" className="text-[11px] text-muted-foreground mt-0.5">
                       When enabled, all HITL (human-in-the-loop) tool approval interrupts will be
                       automatically approved during workflow execution. Only enable this if you trust
                       all configured tools.
@@ -868,8 +895,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
                         <div className="ml-6 space-y-2 mt-1">
                           <div>
                             <label htmlFor="wf-email-to" className="block text-[11px] text-muted-foreground mb-0.5">Recipients (comma-separated) <span className="text-destructive">*</span></label>
-                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs ${emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) ? 'border-destructive' : ''}`} />
-                            {emailRecipients && emailRecipients.split(',').some(e => e.trim() && !isValidEmail(e)) && (
+                            <input id="wf-email-to" value={emailRecipients} onChange={(e) => setEmailRecipients(e.target.value)} placeholder="team@acme.com, lead@acme.com" required aria-required="true" className={`${inputClass} text-xs ${hasInvalidEmail ? 'border-destructive' : ''}`} />
+                            {hasInvalidEmail && (
                               <p className="text-[10px] text-destructive mt-0.5">One or more email addresses are invalid</p>
                             )}
                           </div>
@@ -886,7 +913,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
           <div className="px-6 py-3 border-t border-border flex justify-end gap-2 bg-secondary/20 shrink-0">
             <button type="button" onClick={onClose} className="px-3.5 py-1.5 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors cursor-pointer">Cancel</button>
             <button type="submit" disabled={busy || !accounts.includes(sa) || needsApproval} className="px-3.5 py-1.5 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 cursor-pointer" title={needsApproval ? 'Accept both consent and auto-approve to create a schedule' : undefined}>
-              {busy ? (isEdit ? 'Saving...' : 'Creating...') : (isEdit ? 'Save Changes' : 'Create Schedule')}
+              {submitLabel(busy, isEdit)}
             </button>
           </div>
         </form>

@@ -125,4 +125,115 @@ describe('workflow service accounts', () => {
     await act(async () => { resolveRefresh(Response.json(accounts)); });
     expect(screen.queryByRole('button', { name: 'Delete reports' })).not.toBeInTheDocument();
   });
+
+  it('shows a loading status, then the list error', async () => {
+    let fail!: (reason: unknown) => void;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockReturnValue(new Promise<Response>((_resolve, reject) => { fail = reject; })));
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    const loading = screen.getByRole('status');
+    expect(loading.tagName).toBe('OUTPUT');
+    expect(loading).toHaveTextContent('Loading service accounts…');
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    await act(async () => { fail(new Error('Network down')); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Network down');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText('No service accounts registered.')).not.toBeInTheDocument();
+  });
+
+  it('uses a generic message when the list fails with a non-Error', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue('offline'));
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load service accounts.');
+  });
+
+  it('opens the create form, refreshes after saving, and can cancel', async () => {
+    const accounts: { sa_name: string }[] = [];
+    const api = vi.fn<typeof fetch>().mockImplementation(async (_url, options) => {
+      if (options?.method === 'POST') {
+        accounts.push({ sa_name: 'reports' });
+        return Response.json({ sa_name: 'reports' }, { status: 201 });
+      }
+      return Response.json(accounts);
+    });
+    vi.stubGlobal('fetch', api);
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await screen.findByText('No service accounts registered.');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Service account username')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.type(screen.getByLabelText('Service account username'), 'reports');
+    await user.type(screen.getByLabelText('Service account password'), 'fixture-password');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('button', { name: 'Delete reports' })).toBeVisible();
+    expect(screen.queryByLabelText('Service account username')).not.toBeInTheDocument();
+    expect(api.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET')).toHaveLength(2);
+  });
+
+  it('refuses to open the delete dialog when schedules cannot be checked', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async url =>
+      url === accountsPath ? Response.json([{ sa_name: 'reports' }]) : new Response(null, { status: 500 })));
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete reports' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to check which schedules use this account.');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete reports' })).toBeEnabled();
+  });
+
+  it.each([
+    ['the server detail', Response.json({ detail: 'The agent could not process the service account request.' }, { status: 500 }), 'The agent could not process the service account request.'],
+    ['a generic message', 'offline', 'Unable to delete the service account.'],
+  ])('shows %s in the dialog when deletion fails and clears it on cancel', async (_label, failure, message) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (options?.method === 'DELETE') {
+        if (typeof failure === 'string') throw failure;
+        return failure;
+      }
+      if (url === '/api/workflows') return Response.json([]);
+      return Response.json([{ sa_name: 'reports' }]);
+    }));
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete reports' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete account' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete reports' })).toBeVisible();
+  });
+
+  it('keeps the delete dialog open while the deletion is in flight', async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (options?.method === 'DELETE') return new Promise<Response>(resolve => { finish = resolve; });
+      if (url === '/api/workflows') return Response.json([]);
+      return Response.json([{ sa_name: 'reports' }]);
+    }));
+    const user = userEvent.setup();
+    render(<MemoryRouter><ServiceAccountsPage /></MemoryRouter>);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete reports' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete account' }));
+    expect(within(dialog).getByRole('button', { name: 'Deleting…' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    await act(async () => { finish(Response.json({ sa_name: 'reports' })); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('No service accounts registered.')).toBeVisible();
+  });
 });
+
