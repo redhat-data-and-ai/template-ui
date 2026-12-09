@@ -626,7 +626,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
     const trimmed = email.trim();
     if (!/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(trimmed)) return false;
     const local = trimmed.split('@')[0];
-    if (local.startsWith('"')) return true;
+    if (local.startsWith('"') && local.endsWith('"') && local.length >= 3) return true;
     return !/\.\./.test(local);
   };
 
