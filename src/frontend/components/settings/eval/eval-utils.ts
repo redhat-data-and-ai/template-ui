@@ -51,7 +51,7 @@ const METRIC_LABELS: Record<string, string> = {
   'script:action_eval': 'Action Validation',
 };
 
-const toTitleCase = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const toTitleCase = (s: string) => s.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
 /** Converts a namespaced metric identifier (e.g. `custom:answer_correctness`) into a human-readable label. */
 export function friendlyMetricName(key: string): string {
