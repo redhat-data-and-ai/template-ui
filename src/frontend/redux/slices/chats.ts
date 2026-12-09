@@ -89,13 +89,6 @@ function findToolCall(chat: ChatItem, toolCallId: string): ToolCallRecord | unde
   return undefined;
 }
 
-function transcriptSize(entries: SubagentTranscriptEntry[]): number {
-  return entries.reduce((total, entry) => {
-    const tools = entry.tool_calls?.length ?? 0;
-    return total + (entry.thinking?.length ?? 0) + (entry.content?.length ?? 0) + tools;
-  }, 0);
-}
-
 function hasArgs(args: Record<string, unknown> | undefined): boolean {
   return args != null && Object.keys(args).length > 0;
 }

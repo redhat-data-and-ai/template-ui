@@ -111,7 +111,7 @@ describe('StreamingManager', () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(String(url)).toContain('/v1/stream/thread-1/run-9');
     expect(init?.method).toBe('GET');
-    expect(callbacks.onToken).toHaveBeenCalledWith('Hello', 'sub-1', undefined, 'call-parent');
+    expect(callbacks.onToken).toHaveBeenCalledWith('Hello', 'sub-1', undefined, 'call-parent', false);
   });
 
   // ── Happy path: token + done ───────────────────────────────────────────────
@@ -435,7 +435,7 @@ describe('StreamingManager', () => {
     const manager = new StreamingManager();
     await manager.stream(BASE_REQUEST, callbacks);
 
-    expect(callbacks.onToken).toHaveBeenCalledWith('Let me', 'msg-1', 'thinking');
+    expect(callbacks.onToken).toHaveBeenCalledWith('Let me', 'msg-1', 'thinking', undefined, false);
   });
 
   it('forwards a replaced thought as a full thought', async () => {
@@ -447,7 +447,7 @@ describe('StreamingManager', () => {
     const manager = new StreamingManager();
     await manager.stream(BASE_REQUEST, callbacks);
 
-    expect(callbacks.onToken).toHaveBeenCalledWith('goodbye', 'msg-1', 'thinking', true);
+    expect(callbacks.onToken).toHaveBeenCalledWith('goodbye', 'msg-1', 'thinking', undefined, true);
   });
 
   // ── Error message extraction from non-2xx JSON body ───────────────────────

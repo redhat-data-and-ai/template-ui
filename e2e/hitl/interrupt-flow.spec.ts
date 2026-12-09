@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mountConfig } from '../helpers/config-mount';
+import { mockPausedThread, mountConfig } from '../helpers/config-mount';
 import { HomePage } from '../page-objects/HomePage';
 import { ChatPage } from '../page-objects/ChatPage';
 
@@ -32,6 +32,7 @@ function makeInterruptBody(value: string | object, chunkId = 0): string {
 test.describe('HITL — interrupt banner rendering', () => {
   test.beforeEach(async ({ page }) => {
     await mountConfig(page, { title: 'HITL Test Agent' });
+    await mockPausedThread(page);
   });
 
   // ── Tool approval ─────────────────────────────────────────────────────────
@@ -189,6 +190,7 @@ test.describe('HITL — interrupt banner rendering', () => {
 
 test('resumes two pending interrupts separately with their IDs, including after reload', async ({ page }) => {
   await mountConfig(page, { title: 'HITL Test Agent' });
+  await mockPausedThread(page);
   const a = {id:'a'.repeat(32),value:'Please approve action A',resumable:true};
   const b = {id:'b'.repeat(32),value:'Please approve action B',resumable:true};
   let pending = [a,b];
