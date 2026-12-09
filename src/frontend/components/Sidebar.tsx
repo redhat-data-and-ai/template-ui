@@ -327,7 +327,9 @@ function SidebarComponent({
         </div>
 
         {projects.length === 0 ? (
-          <p className="px-3 pb-2 text-xs text-muted-foreground">No projects yet</p>
+          <div className="px-3 pb-2">
+            <p className="text-xs text-muted-foreground">No projects yet</p>
+          </div>
         ) : (
           <ul className="px-1.5 space-y-0.5 list-none mb-2" aria-label="Projects">
             {projects.map((project) => {
