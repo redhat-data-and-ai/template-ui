@@ -157,9 +157,26 @@ export function AppLayout({ children }: AppLayoutProps) {
       const initialClientCreatedIds = new Set([...initialChatIds].filter(isClientCreatedChat));
       try {
         dispatch(setLoadingThreads(true));
-        const history = await withProjectThreads(
-          await getAllThreadsByUserId(window.USER_DATA.preferred_username || window.USER_DATA.sub),
+        const allThreads = await getAllThreadsByUserId(window.USER_DATA.preferred_username || window.USER_DATA.sub);
+
+        // Cap workflow threads to latest 10 per workflow name
+        const workflowBuckets = new Map<string, typeof allThreads>();
+        const regularChats: typeof allThreads = [];
+        for (const t of allThreads) {
+          if (t.workflow_name) {
+            const bucket = workflowBuckets.get(t.workflow_name) ?? [];
+            bucket.push(t);
+            workflowBuckets.set(t.workflow_name, bucket);
+          } else {
+            regularChats.push(t);
+          }
+        }
+        const cappedWorkflows = [...workflowBuckets.values()].flatMap((bucket) =>
+          bucket.slice(0, 20),
         );
+        const filtered = [...regularChats, ...cappedWorkflows];
+
+        const history = await withProjectThreads(filtered);
 
         const backendIds = new Set(history.map((t) => t.id));
         const local = store.getState().chats.chats;
