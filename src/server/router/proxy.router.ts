@@ -469,7 +469,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
 
         runBody.config = {
           metadata: { trace_id: traceId, user_id: xUserId },
-          configurable: { user_id: xUserId },
+          configurable: { user_id: xUserId, interactive: true },
         };
 
         const streamTimeoutMs = Math.max(cfg.agent.timeout_ms, 300_000);
@@ -875,6 +875,10 @@ async function proxyRoutes(fastify: FastifyInstance) {
       const contentType = agentResponse.headers.get('content-type');
       if (contentType) {
         reply.header('Content-Type', contentType);
+      }
+      const retryAfter = agentResponse.headers.get('retry-after');
+      if (retryAfter !== null) {
+        reply.header('Retry-After', retryAfter);
       }
       return reply.send(await agentResponse.text());
     } catch (error) {

@@ -106,6 +106,22 @@ describe("MCP Apps host smoke (UI)", () => {
     expect(agentUrl).toContain("/mcp/charts/resources/list");
   });
 
+  it("BFF forwards the MCP agent's 429 and Retry-After", async () => {
+    stubFetch(new Response(JSON.stringify({ error: "mcp_rate_limited" }), {
+      status: 429,
+      headers: { "Content-Type": "application/json", "Retry-After": "30" },
+    }));
+    const server = await buildTestServer();
+    const res = await server.inject({
+      method: "POST",
+      url: "/api/proxy/agent/mcp/charts/tools/list",
+      payload: {},
+    });
+    expect(res.statusCode).toBe(429);
+    expect(res.headers["retry-after"]).toBe("30");
+    expect(res.json()).toEqual({ error: "mcp_rate_limited" });
+  });
+
   it("BFF forwards resources/templates/list to the agent", async () => {
     const mockFetch = stubFetch(okJson({ resourceTemplates: [] }));
     const server = await buildTestServer();

@@ -48,9 +48,9 @@ export function notifySessionExpired() {
 
 export async function authenticatedFetch(
   input: RequestInfo | URL,
-  init?: RequestInit
+  { handleRateLimit = true, ...init }: RequestInit & { handleRateLimit?: boolean } = {},
 ): Promise<Response> {
-  const headers = new Headers(init?.headers);
+  const headers = new Headers(init.headers);
 
   if (!headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -63,7 +63,7 @@ export async function authenticatedFetch(
     throw new Error('Session expired. Please try again.');
   }
 
-  if (response.status === 429) {
+  if (response.status === 429 && handleRateLimit) {
     const retryAfterHeader = response.headers.get('Retry-After');
     const retrySeconds = parseRetryAfterSeconds(retryAfterHeader);
     void Promise.resolve(onRateLimited?.(retrySeconds));

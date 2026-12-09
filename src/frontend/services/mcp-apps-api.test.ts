@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./authenticated-fetch', () => ({
+vi.mock('./authenticated-fetch', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./authenticated-fetch')>(),
   authenticatedFetch: vi.fn(),
 }));
 
@@ -22,6 +23,121 @@ describe('mcp-apps-api', () => {
     vi.mocked(authenticatedFetch).mockReset();
   });
 
+  it('shares concurrent identical reads', async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(Response.json({ contents: [] }));
+    await Promise.all([
+      readMcpAppResource('charts', 'ui://chart'),
+      readMcpAppResource('charts', 'ui://chart'),
+    ]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('honors a 503 cooldown across operations on the same server', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(authenticatedFetch)
+        .mockResolvedValueOnce(new Response('busy', { status: 503, headers: { 'Retry-After': '30' } }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }));
+      await expect(readMcpAppResource('busy-server', 'ui://chart')).rejects.toThrow('busy');
+      await expect(listMcpAppTools('busy-server')).rejects.toThrow('30s');
+      expect(authenticatedFetch).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(30_000);
+      await expect(listMcpAppTools('busy-server')).resolves.toEqual({ tools: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares a pending read during cooldown and blocks new requests', async () => {
+    const server = 'cooldown-with-pending-read';
+    const contents = { contents: [{ text: 'chart' }] };
+    let finishRead!: (response: Response) => void;
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+      .mockResolvedValueOnce(new Response('busy', { status: 503, headers: { 'Retry-After': '30' } }));
+
+    const original = readMcpAppResource(server, 'ui://chart');
+    await expect(listMcpAppTools(server)).rejects.toThrow('busy');
+    const duplicate = readMcpAppResource(server, 'ui://chart');
+    await expect(readMcpAppResource(server, 'ui://other')).rejects.toThrow('Try again');
+    finishRead(Response.json(contents));
+    await expect(Promise.all([original, duplicate])).resolves.toEqual([contents, contents]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { status: 429, retryAfter: '86400', seconds: 60 },
+    { status: 503, retryAfter: '86400', seconds: 60 },
+    { status: 503, retryAfter: null, seconds: 5 },
+  ])('uses a local $seconds-second cooldown for status $status with Retry-After $retryAfter', async ({
+    status, retryAfter, seconds,
+  }) => {
+    vi.useFakeTimers();
+    try {
+      const server = `cooldown-${status}-${retryAfter}`;
+      vi.mocked(authenticatedFetch)
+        .mockResolvedValueOnce(new Response(null, {
+          status,
+          headers: retryAfter === null ? {} : { 'Retry-After': retryAfter },
+        }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }))
+        .mockResolvedValueOnce(Response.json({ tools: [] }));
+
+      await expect(listMcpAppTools(server)).rejects.toThrow(`Try again in ${seconds}s`);
+      await expect(listMcpAppTools('another-server')).resolves.toEqual({ tools: [] });
+      vi.advanceTimersByTime(seconds * 1000 - 1);
+      await expect(listMcpAppTools(server)).rejects.toThrow('Try again in 1s');
+      expect(authenticatedFetch).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1);
+      await expect(listMcpAppTools(server)).resolves.toEqual({ tools: [] });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads fresh data after a successful tool call, even while an earlier read is pending', async () => {
+    let finishOldRead!: (response: Response) => void;
+    let finishNewRead!: (response: Response) => void;
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
+      .mockResolvedValueOnce(Response.json({ content: [] }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNewRead = resolve; }));
+
+    const oldRead = readMcpAppResource('charts', 'ui://chart');
+    await callMcpAppTool('charts', 'refresh');
+    const newRead = readMcpAppResource('charts', 'ui://chart');
+    const oldData = { contents: [{ text: 'old' }] };
+    const newData = { contents: [{ text: 'new' }] };
+
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+    finishOldRead(Response.json(oldData));
+    await expect(oldRead).resolves.toEqual(oldData);
+
+    // Finishing the old read must not evict the replacement.
+    const duplicate = readMcpAppResource('charts', 'ui://chart');
+    finishNewRead(Response.json(newData));
+    await expect(Promise.all([newRead, duplicate])).resolves.toEqual([newData, newData]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('starts a fresh read after a tool call fails while an earlier read is pending', async () => {
+    let finishOldRead!: (response: Response) => void;
+    const oldData = { contents: [{ text: 'old' }] };
+    const newData = { contents: [{ text: 'new' }] };
+    vi.mocked(authenticatedFetch)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
+      .mockResolvedValueOnce(new Response('tool failed', { status: 502 }))
+      .mockResolvedValueOnce(Response.json(newData));
+
+    const oldRead = readMcpAppResource('charts', 'ui://chart');
+    await expect(callMcpAppTool('charts', 'refresh')).rejects.toThrow('tool failed');
+    const newRead = readMcpAppResource('charts', 'ui://chart');
+    finishOldRead(Response.json(oldData));
+
+    await expect(Promise.all([oldRead, newRead])).resolves.toEqual([oldData, newData]);
+    expect(authenticatedFetch).toHaveBeenCalledTimes(3);
+  });
+
   it('readMcpAppResource posts any resource uri to the proxy', async () => {
     vi.mocked(authenticatedFetch).mockResolvedValue(
       new Response(JSON.stringify({ contents: [{ text: '{"ok":true}' }] }), {
@@ -36,6 +152,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/read',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ uri: 'showcase://sample.json' }),
       },
     );
@@ -69,6 +186,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'next' }),
       },
     );
@@ -92,6 +210,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/resources/templates/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'c1' }),
       },
     );
@@ -118,6 +237,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/tools/list',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ cursor: 'c0' }),
       },
     );
@@ -140,6 +260,7 @@ describe('mcp-apps-api', () => {
       '/api/proxy/agent/mcp/charts/tools/call',
       {
         method: 'POST',
+        handleRateLimit: false,
         body: JSON.stringify({ name: 'refresh_showcase', arguments: { topic: 'a' } }),
       },
     );

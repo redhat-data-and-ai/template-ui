@@ -38,7 +38,7 @@ function renderStrict(ui: React.ReactElement) {
 describe('AIMessageRenderer — MCP App collapse behavior', () => {
   it('expands when mcpApp arrives with content (finished tool)', async () => {
     const { rerender } = renderStrict(
-      <AIMessageRenderer message={makeMsg({ tool_calls: [chartCall] })} />,
+      <AIMessageRenderer autoOpenMcpApps message={makeMsg({ tool_calls: [chartCall] })} />,
     );
 
     expect(screen.getByRole('button', { name: /expand tool call: show_chart/i })).toHaveAttribute(
@@ -49,6 +49,7 @@ describe('AIMessageRenderer — MCP App collapse behavior', () => {
     rerender(
       <StrictMode>
         <AIMessageRenderer
+          autoOpenMcpApps
           message={makeMsg({
             tool_calls: [{ ...chartCall, mcpApp: MCP_APP, content: 'ok' }],
           })}
@@ -89,7 +90,7 @@ describe('AIMessageRenderer — MCP App collapse behavior', () => {
     const withApp = makeMsg({
       tool_calls: [{ ...chartCall, mcpApp: MCP_APP, content: 'ok' }],
     });
-    const { rerender } = renderStrict(<AIMessageRenderer message={withApp} />);
+    const { rerender } = renderStrict(<AIMessageRenderer autoOpenMcpApps message={withApp} />);
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /collapse tool call: show_chart/i })).toHaveAttribute(
@@ -114,6 +115,19 @@ describe('AIMessageRenderer — MCP App collapse behavior', () => {
         'true',
       );
     });
+  });
+
+  it('loads a historical app when opened and keeps it mounted when collapsed', async () => {
+    const user = userEvent.setup();
+    renderStrict(<AIMessageRenderer message={makeMsg({
+      tool_calls: [{ ...chartCall, mcpApp: MCP_APP, content: 'ok' }],
+    })} />);
+
+    expect(screen.queryByTestId('mcp-app-host')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /expand tool call: show_chart/i }));
+    const app = screen.getByTestId('mcp-app-host');
+    await user.click(screen.getByRole('button', { name: /collapse tool call: show_chart/i }));
+    expect(screen.getByTestId('mcp-app-host')).toBe(app);
   });
 });
 

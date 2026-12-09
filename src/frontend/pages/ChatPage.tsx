@@ -393,15 +393,17 @@ export function ChatPage({ threadId }: { threadId: string }) {
 
   const handleMCPOAuthResume = useCallback(
     async (response: string) => {
-      if (!threadId || !currentChat) return;
+      if (!threadId || !currentChat) return false;
       try {
         await thread.resumeInterrupt(response, thread.pendingInterrupt?.id ?? '');
         setTimeout(() => {
           hasFinalizeEventOccurredRef.current = true;
         }, 100);
+        return true;
       } catch (err) {
         console.error('Failed to resume:', err);
         dispatch(addToast({ title: 'Failed to resume', variant: 'danger' }));
+        return false;
       }
     },
     [thread, threadId, currentChat, dispatch],
