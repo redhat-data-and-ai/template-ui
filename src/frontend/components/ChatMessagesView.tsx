@@ -13,7 +13,6 @@ import {
   Dropdown,
   DropdownItem,
   DropdownList,
-  Label,
   MenuToggle,
   type MenuToggleElement,
 } from "@patternfly/react-core";
@@ -21,10 +20,8 @@ import {
   ProcessedEvent,
 } from "./ActivityTimeline";
 import { StreamEvent } from "../hooks/useDataStream";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeSanitize from "rehype-sanitize";
-import { markdownSanitizeSchema } from "../lib/markdown-sanitize";
+import { Markdown } from "./Markdown";
+import { answeredClarify, buildTurnSegments, type TurnToolCall } from "../lib/turn-segments";
 import { isSubAgentToolCall, detectArtifactKind } from "../types/deep-agent";
 import { SubAgentIndicator } from "./SubAgentIndicator";
 import { ArtifactViewer } from "./ArtifactViewer";
@@ -33,7 +30,7 @@ import { TodoStrip } from "./TodoStrip";
 import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButtons";
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
-import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
+import { stripClosedThinkingTags } from "../../server/message-parts";
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -58,17 +55,6 @@ function embedQuestion(node: ReactNode): ReactNode {
   return cloneElement(node as React.ReactElement<{ embedded?: boolean }>, { embedded: true });
 }
 
-function answeredClarify(toolCall: { name?: string; args?: unknown; content?: unknown }): { question: string; answer: string } | null {
-  if (toolCall.name !== 'clarify') return null;
-  const args = toolCall.args;
-  const question = args && typeof args === 'object' && !Array.isArray(args)
-    && typeof (args as { question?: unknown }).question === 'string'
-    ? (args as { question: string }).question.trim()
-    : '';
-  const answer = typeof toolCall.content === 'string' ? toolCall.content.trim() : '';
-  if (!answer || answer === 'No preference. Continue with the most reasonable choice.') return null;
-  return { question, answer };
-}
 
 function extractMessageText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -155,57 +141,6 @@ function getCopyableAiMessageText(content: unknown): string {
   return `${body}\n\n[AI-generated]`;
 }
 
-type MdComponentProps = {
-  className?: string;
-  children?: ReactNode;
-  [key: string]: unknown;
-};
-
-function getPlainTextFromReactNode(node: React.ReactNode): string {
-  if (node == null || typeof node === 'boolean') return '';
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(getPlainTextFromReactNode).join('');
-  if (typeof node === 'object' && 'props' in node) {
-    const el = node as { props?: { children?: React.ReactNode } };
-    return getPlainTextFromReactNode(el.props?.children);
-  }
-  return '';
-}
-
-function MarkdownPre({ className, children, ...props }: MdComponentProps) {
-  const [copied, setCopied] = useState(false);
-  const codeText = useMemo(() => getPlainTextFromReactNode(children), [children]);
-
-  const handleCopy = () => {
-    void navigator.clipboard.writeText(codeText).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    });
-  };
-
-  return (
-    <div className="relative group/codeblock my-3">
-      <button
-        type="button"
-        onClick={() => handleCopy()}
-        className="absolute top-2 right-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-card/90 text-muted-foreground shadow-sm transition-colors hover:bg-muted hover:text-foreground"
-        aria-label={copied ? 'Copied' : 'Copy code'}
-      >
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      </button>
-      <pre
-        className={cn(
-          "bg-muted border border-border pt-10 pr-3 pb-4 pl-4 rounded-xl overflow-x-auto font-mono text-[13px]",
-          className
-        )}
-        {...props}
-      >
-        {children}
-      </pre>
-    </div>
-  );
-}
-
 function MessageCopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   const disabled = text.length === 0;
@@ -267,123 +202,6 @@ function MessageActionsRow({
     </>
   );
 }
-
-const mdComponents = {
-  h1: ({ className, children, ...props }: MdComponentProps) => (
-    <h1 className={cn("text-2xl font-bold mt-4 mb-2 text-foreground", className)} {...props}>
-      {children}
-    </h1>
-  ),
-  h2: ({ className, children, ...props }: MdComponentProps) => (
-    <h2 className={cn("text-xl font-semibold mt-3 mb-2 text-foreground", className)} {...props}>
-      {children}
-    </h2>
-  ),
-  h3: ({ className, children, ...props }: MdComponentProps) => (
-    <h3 className={cn("text-lg font-semibold mt-3 mb-1 text-foreground", className)} {...props}>
-      {children}
-    </h3>
-  ),
-  p: ({ className, children, node: _node, ...props }: MdComponentProps) => (
-    <p className={cn("mb-3 leading-7 text-inherit", className)} {...props}>
-      {children}
-    </p>
-  ),
-  a: ({ className, children, href, ...props }: MdComponentProps) => (
-    <Label isCompact className="mx-0.5">
-      <a
-        className={cn("text-primary hover:text-primary/80 text-xs", className)}
-        href={href as string}
-        target="_blank"
-        rel="noopener noreferrer"
-        {...props}
-      >
-        {children}
-        <span className="sr-only"> (opens in new tab)</span>
-      </a>
-    </Label>
-  ),
-  ul: ({ className, children, ...props }: MdComponentProps) => (
-    <ul className={cn("list-disc pl-6 mb-3 space-y-1", className)} {...props}>
-      {children}
-    </ul>
-  ),
-  ol: ({ className, children, ...props }: MdComponentProps) => (
-    <ol className={cn("list-decimal pl-6 mb-3 space-y-1", className)} {...props}>
-      {children}
-    </ol>
-  ),
-  li: ({ className, children, node: _node, ...props }: MdComponentProps) => (
-    <li className={cn("mb-1 text-inherit", className)} {...props}>
-      {children}
-    </li>
-  ),
-  blockquote: ({ className, children, ...props }: MdComponentProps) => (
-    <blockquote
-      className={cn(
-        "border-l-3 border-primary/40 pl-4 italic my-3 text-sm text-muted-foreground",
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </blockquote>
-  ),
-  code: ({ className, children, ...props }: MdComponentProps) => (
-    <code
-      className={cn(
-        "bg-muted rounded-md px-1.5 py-0.5 font-mono text-[13px] text-foreground",
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </code>
-  ),
-  pre: MarkdownPre,
-  hr: ({ className, ...props }: MdComponentProps) => (
-    <hr className={cn("border-border my-4", className)} {...props} />
-  ),
-  table: ({ className, children, ...props }: MdComponentProps) => (
-    <div className="my-3 overflow-x-auto rounded-lg border border-border">
-      <table className={cn("border-collapse w-full", className)} {...props}>
-        {children}
-      </table>
-    </div>
-  ),
-  thead: ({ className, children, ...props }: MdComponentProps) => (
-    <thead className={cn("bg-muted/70", className)} {...props}>
-      {children}
-    </thead>
-  ),
-  tbody: ({ className, children, ...props }: MdComponentProps) => (
-    <tbody className={cn("", className)} {...props}>
-      {children}
-    </tbody>
-  ),
-  tr: ({ className, children, ...props }: MdComponentProps) => (
-    <tr className={cn("border-b border-border", className)} {...props}>
-      {children}
-    </tr>
-  ),
-  th: ({ className, children, ...props }: MdComponentProps) => (
-    <th
-      className={cn(
-        "px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wider text-muted-foreground",
-        className
-      )}
-      {...props}
-    >
-      {children}
-    </th>
-  ),
-  td: ({ className, children, ...props }: MdComponentProps) => (
-    <td className={cn("px-4 py-2.5 text-sm", className)} {...props}>
-      {children}
-    </td>
-  ),
-  img: () => null,
-};
 
 interface HumanMessageBubbleProps {
   message: Message;
@@ -460,9 +278,9 @@ const HumanMessageBubble: React.FC<HumanMessageBubbleProps> = ({
             </div>
           ) : (
             <div className="text-sm leading-relaxed [&_p]:!mb-1.5 [&_p:last-child]:!mb-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>
+              <Markdown styled>
                 {plain}
-              </ReactMarkdown>
+              </Markdown>
             </div>
           )}
         </div>
@@ -572,100 +390,6 @@ function CurrentTurnStatus({ messages }: { messages: Message[] }) {
   );
 }
 
-export interface TurnToolCall {
-  id?: string;
-  name: string;
-  args?: Record<string, unknown>;
-  content?: unknown;
-  status?: string;
-  mcpApp?: unknown;
-}
-
-export type TurnThoughtItem =
-  | { kind: 'thinking'; text: string }
-  | { kind: 'tools'; tools: TurnToolCall[] };
-
-export type TurnSegment =
-  | { type: 'thought'; items: TurnThoughtItem[] }
-  | { type: 'stream'; text: string };
-
-function messagePieces(message: Message): Array<
-  | { kind: 'thinking'; text: string }
-  | { kind: 'text'; text: string }
-  | { kind: 'tools'; tools: TurnToolCall[] }
-> {
-  const stored = (message as { thinking?: unknown }).thinking;
-  const parts = splitMessageParts(message);
-  const thinking = typeof stored === 'string' && stored.length > 0 ? stored : parts.thinking;
-  const pieces: Array<
-    | { kind: 'thinking'; text: string }
-    | { kind: 'text'; text: string }
-    | { kind: 'tools'; tools: TurnToolCall[] }
-  > = [];
-  if (thinking.trim()) pieces.push({ kind: 'thinking', text: thinking });
-  if (parts.answer.trim()) pieces.push({ kind: 'text', text: parts.answer });
-  const calls = (message as { tool_calls?: TurnToolCall[] }).tool_calls;
-  const tools = Array.isArray(calls)
-    ? calls.filter((tc) => tc && tc.name !== 'write_todos' && !(tc.name === 'clarify' && !answeredClarify(tc)))
-    : [];
-  if (tools.length > 0) pieces.push({ kind: 'tools', tools });
-  return pieces;
-}
-
-/** Sentence stays outside. Later thoughts and tool calls stay in one block, in arrival order. */
-export function buildTurnSegments(messages: Message[]): TurnSegment[] {
-  const pieces: Array<
-    | { kind: 'thinking'; text: string }
-    | { kind: 'text'; text: string }
-    | { kind: 'tools'; tools: TurnToolCall[] }
-  > = [];
-  const toolListById = new Map<string, TurnToolCall[]>();
-  const toolIndexById = new Map<string, number>();
-  for (const message of messages) {
-    if (message.type !== 'ai') continue;
-    for (const piece of messagePieces(message)) {
-      if (piece.kind !== 'tools') {
-        pieces.push(piece);
-        continue;
-      }
-      const tools: TurnToolCall[] = [];
-      for (const tool of piece.tools) {
-        if (!tool.id) {
-          tools.push(tool);
-          continue;
-        }
-        const previous = toolListById.get(tool.id);
-        if (previous) {
-          previous[toolIndexById.get(tool.id) ?? 0] = tool;
-          continue;
-        }
-        toolListById.set(tool.id, tools);
-        toolIndexById.set(tool.id, tools.length);
-        tools.push(tool);
-      }
-      if (tools.length > 0) pieces.push({ kind: 'tools', tools });
-    }
-  }
-  const segments: TurnSegment[] = [];
-  let pending: TurnThoughtItem[] | null = null;
-  const flush = () => {
-    if (pending && pending.length > 0) segments.push({ type: 'thought', items: pending });
-    pending = null;
-  };
-  for (const piece of pieces) {
-    if (piece.kind === 'text') {
-      flush();
-      segments.push({ type: 'stream', text: piece.text });
-      continue;
-    }
-    if (!pending) pending = [];
-    if (piece.kind === 'thinking') pending.push({ kind: 'thinking', text: piece.text });
-    else pending.push({ kind: 'tools', tools: piece.tools });
-  }
-  flush();
-  return segments;
-}
-
 function ThoughtProcess({
   live,
   active,
@@ -719,7 +443,7 @@ function ThoughtProcess({
         <div className={cn('ml-1 pl-3 border-l-2 border-muted-foreground/15 space-y-2', !open && 'hidden')}>
           {thought ? (
             <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{thought}</ReactMarkdown>
+              <Markdown styled>{thought}</Markdown>
             </div>
           ) : null}
           {children}
@@ -852,7 +576,7 @@ export function AIMessageRenderer({
                   )}
                 </div>
                 <div className="ai-response-body flex-1 min-w-0">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{segment.text}</ReactMarkdown>
+                  <Markdown styled>{segment.text}</Markdown>
                 </div>
               </div>
             );
@@ -870,7 +594,7 @@ export function AIMessageRenderer({
                   toolCount={0}
                 >
                   <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{item.text}</ReactMarkdown>
+                    <Markdown styled>{item.text}</Markdown>
                   </div>
                 </ThoughtProcess>
               );
