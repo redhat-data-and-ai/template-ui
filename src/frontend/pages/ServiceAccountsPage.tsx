@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalVariant } from '@patternfly/react-core';
-import { ArrowLeft, Trash2 } from 'lucide-react';
+import { ArrowLeft, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ServiceAccountForm } from '../components/ServiceAccountForm';
 import { deleteServiceAccount, listServiceAccounts } from '../services/service-accounts-api';
 import { getWorkflow, listWorkflows } from '../services/workflows-api';
@@ -70,20 +70,37 @@ export function ServiceAccountsPage() {
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-4xl space-y-6 px-6 py-6">
-        <Link to="/workflows" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Workflow Schedules
-        </Link>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-lg font-semibold">Service Accounts</h1>
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <header className="shrink-0 border-b border-border bg-card/60 backdrop-blur-sm px-6 py-3">
+        <div className="max-w-4xl mx-auto flex min-h-8.5 flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Link to="/workflows" aria-label="Back to Workflow Schedules" className="inline-flex items-center justify-center rounded-md p-1.5 text-muted-foreground! no-underline! hover:bg-secondary/50 hover:text-foreground!">
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <h1 className="text-lg font-semibold text-foreground flex items-center gap-2">
+              <KeyRound className="w-5 h-5 shrink-0" aria-hidden="true" />
+              Service Accounts
+            </h1>
+          </div>
           {!form && !removal && (
-            <div className="flex gap-2">
-              <Button variant="secondary" onClick={refresh} isDisabled={loading || busy}>Refresh</Button>
-              <Button onClick={() => setForm({})} isDisabled={loading || busy}>Create account</Button>
+            <div className="flex items-center gap-2">
+              <Button variant="plain" size="sm" onClick={refresh} aria-label="Refresh" className="!p-1.5" isDisabled={loading || busy}>
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              </Button>
+              <button
+                type="button"
+                onClick={() => setForm({})}
+                disabled={loading || busy}
+                className="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium whitespace-nowrap text-primary-foreground transition-colors enabled:cursor-pointer enabled:hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Create account
+              </button>
             </div>
           )}
         </div>
+      </header>
+      <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-6 sm:px-6">
         {error && !removal && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {form && (
           <div className="rounded-xl border border-border bg-card">
