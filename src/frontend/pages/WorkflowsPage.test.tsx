@@ -83,3 +83,31 @@ it('handles a missing last run and acknowledges pause on the first click', async
   finishPause(Response.json({}));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toBeEnabled());
 });
+
+it.each([
+  { action: 'Pause', nextAction: 'Resume', previous: 'active', next: 'paused' },
+  { action: 'Resume', nextAction: 'Pause', previous: 'paused', next: 'active' },
+])('keeps the acknowledged $action state until a manual refresh', async ({ action, nextAction, previous, next }) => {
+  const actionPath = `/api/workflows/report/${action.toLowerCase()}`;
+  const api = vi.fn<typeof fetch>().mockImplementation(async (url) => {
+    if (url === actionPath) return Response.json({ status: 'success' });
+    if (url === '/api/workflows') {
+      return Response.json([{ id: 'report-id', name: 'report', status: previous }]);
+    }
+    return Response.json({ used: 1, limit: 2, remaining: 1, can_create: true });
+  });
+  vi.stubGlobal('fetch', api);
+  render(<MemoryRouter><WorkflowsPage /></MemoryRouter>);
+
+  const actionButton = await screen.findByRole('button', { name: action });
+  await act(async () => { fireEvent.click(actionButton); });
+
+  expect(screen.getByRole('button', { name: nextAction })).toBeEnabled();
+  expect(screen.getByRole('button', { name: `report schedule, ${next}` })).toBeVisible();
+  expect(api.mock.calls.filter(([url]) => url === actionPath)).toHaveLength(1);
+  expect(api.mock.calls.filter(([url]) => url === '/api/workflows')).toHaveLength(2);
+
+  const refresh = screen.getByRole('button', { name: 'Refresh' });
+  await act(async () => { fireEvent.click(refresh); });
+  expect(screen.getByRole('button', { name: action })).toBeEnabled();
+});
