@@ -70,7 +70,13 @@ function parseConfig(filePath: string): PromptMdConfig {
     }
 
     return { name, groups: groups.length > 0 ? groups : null, accessibility };
-  } catch {
+  } catch (err) {
+    // A missing file means "no restrictions"; any other failure (e.g. ConfigMap swap) must not
+    // silently drop group restrictions that were already loaded.
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT" && cached) {
+      console.warn(`[PromptMd] Could not read ${filePath} — keeping previous config`);
+      return cached;
+    }
     console.debug(
       `[PromptMd] Could not read ${filePath} — no group restrictions`,
     );
@@ -95,8 +101,7 @@ export function startPromptMdWatcher(): () => void {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       console.log("[PromptMd] File changed, reloading config");
-      cached = null;
-      loadPromptMdConfig();
+      cached = parseConfig(filePath);
     }, 100);
   }
 

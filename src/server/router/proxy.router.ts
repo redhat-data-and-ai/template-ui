@@ -15,32 +15,39 @@ function resolveXUserId(request: { session?: { user?: { preferred_username?: str
   return resolveXUserIdFromSession(request.session);
 }
 
+const THREAD_ID_RE = /^[\w-]{1,128}$/;
+
 /** In-memory LRU cache for thread state responses (avoids repeated LangGraph deserialization). */
 const THREAD_STATE_CACHE = new Map<string, { body: string; ts: number }>();
 const CACHE_TTL_MS = 3_000; // 3s — short TTL for recovery polling compatibility
 const CACHE_MAX_ENTRIES = 50;
 
-function getCachedThreadState(threadId: string): string | null {
-  const entry = THREAD_STATE_CACHE.get(threadId);
+const cacheKey = (userId: string, threadId: string) => `${userId}:${threadId}`;
+
+function getCachedThreadState(userId: string, threadId: string): string | null {
+  const key = cacheKey(userId, threadId);
+  const entry = THREAD_STATE_CACHE.get(key);
   if (!entry) return null;
   if (Date.now() - entry.ts > CACHE_TTL_MS) {
-    THREAD_STATE_CACHE.delete(threadId);
+    THREAD_STATE_CACHE.delete(key);
     return null;
   }
   return entry.body;
 }
 
-function setCachedThreadState(threadId: string, body: string): void {
+function setCachedThreadState(userId: string, threadId: string, body: string): void {
   if (THREAD_STATE_CACHE.size >= CACHE_MAX_ENTRIES) {
     const oldest = THREAD_STATE_CACHE.keys().next().value;
     if (oldest) THREAD_STATE_CACHE.delete(oldest);
   }
-  THREAD_STATE_CACHE.set(threadId, { body, ts: Date.now() });
+  THREAD_STATE_CACHE.set(cacheKey(userId, threadId), { body, ts: Date.now() });
 }
 
 /** Invalidate cache when a new run completes on a thread. */
 export function invalidateThreadStateCache(threadId: string): void {
-  THREAD_STATE_CACHE.delete(threadId);
+  for (const key of THREAD_STATE_CACHE.keys()) {
+    if (key.endsWith(`:${threadId}`)) THREAD_STATE_CACHE.delete(key);
+  }
 }
 
 interface StreamRequestBody {
@@ -395,7 +402,11 @@ async function proxyRoutes(fastify: FastifyInstance) {
         return reply.status(401).send({ error: 'Not authenticated' });
       }
 
-      const { message, thread_id, resume: isResume, project_id } = request.body;
+      const { message, thread_id, resume: isResume, project_id } = request.body ?? ({} as Partial<StreamRequestBody>);
+
+      if (typeof thread_id !== 'string' || !THREAD_ID_RE.test(thread_id)) {
+        return reply.status(400).send({ error: 'thread_id is required and must match [A-Za-z0-9_-]{1,128}' });
+      }
 
       if (project_id != null && typeof project_id !== 'string') {
         return reply.status(400).send({ error: 'project_id must be a string when provided' });
@@ -976,6 +987,11 @@ async function proxyRoutes(fastify: FastifyInstance) {
       const cfg = getSettings();
       const traceId = (request.headers['x-trace-id'] as string) || randomUUID();
       const path = (request.params as any)['*'];
+      // Reject traversal / encoded separators so role gates keyed on the URL prefix can't be sidestepped.
+      // eslint-disable-next-line no-control-regex
+      if (typeof path !== 'string' || /(^|\/)\.\.?(\/|$)|%2e|%2f|%5c|\\|[\u0000-\u001f]/i.test(path)) {
+        return reply.status(400).send({ error: 'Invalid path' });
+      }
       const { accessToken, refreshToken, refreshFailed } = await ensureFreshTokens(fastify, request);
 
       if (refreshFailed) {
@@ -1012,7 +1028,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
         // Check BFF cache for GET /threads/{id}/state
         const threadStateMatch = request.method === 'GET' && path.match(/^threads\/([^/]+)\/state$/);
         if (threadStateMatch && request.headers['cache-control'] !== 'no-cache') {
-          const cached = getCachedThreadState(threadStateMatch[1]);
+          const cached = getCachedThreadState(headers['X-User-ID'], threadStateMatch[1]);
           if (cached) {
             request.log.info({ traceId }, 'Thread state cache HIT');
             reply.header('X-Trace-ID', traceId);
@@ -1046,7 +1062,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
 
         // Cache successful thread state responses
         if (threadStateMatch && agentResponse.ok) {
-          setCachedThreadState(threadStateMatch[1], responseBody);
+          setCachedThreadState(headers['X-User-ID'], threadStateMatch[1], responseBody);
           reply.header('X-Cache', 'MISS');
         }
 

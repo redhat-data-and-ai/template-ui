@@ -94,13 +94,17 @@ async function routes(fastify: FastifyInstance) {
 
   fastify.get("/auth/refresh-token", AUTH_ROUTE_RATE_LIMIT, async (request, reply) => {
     const token = (request as any).session.token;
+    if (!token) {
+      return reply.code(401).send({ message: "NoSession" });
+    }
 
     const newAccessToken =
       await fastify.redhatSSO.getNewAccessTokenUsingRefreshToken(token, {});
 
     (request as any).session.token = newAccessToken.token;
 
-    return reply.send(newAccessToken);
+    // Never return refresh_token / id_token to browser JS.
+    return reply.send({ expires_at: newAccessToken.token.expires_at });
   });
 
   fastify.get("/auth/refresh", AUTH_ROUTE_RATE_LIMIT, async (request, reply) => {
@@ -126,7 +130,10 @@ async function routes(fastify: FastifyInstance) {
 
         return reply.send({
           message: "RefreshedToken",
-          token: newAccessToken.token,
+          token: {
+            access_token: newAccessToken.token.access_token,
+            expires_at: newAccessToken.token.expires_at,
+          },
         });
       } catch (refreshError) {
         fastify.log.error({ err: refreshError }, 'Token refresh failed');

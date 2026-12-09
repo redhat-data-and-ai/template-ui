@@ -549,24 +549,25 @@ export function getSettings(): UISettings {
   const fromFile = loadYaml(configPath);
 
   // Deep merge defaults with file config
-  _settings = fromFile
+  const next: UISettings = fromFile
     ? deepMerge(DEFAULTS as unknown as Record<string, unknown>, fromFile) as unknown as UISettings
     : { ...DEFAULTS };
 
   // Apply environment variable overrides
-  applyEnvOverrides(_settings);
+  applyEnvOverrides(next);
 
   // Backfill keys added after older config files were written
-  if (!_settings.security.helmet.csp.frame_src?.length) {
-    _settings.security.helmet.csp.frame_src = [...DEFAULTS.security.helmet.csp.frame_src];
+  if (!next.security.helmet.csp.frame_src?.length) {
+    next.security.helmet.csp.frame_src = [...DEFAULTS.security.helmet.csp.frame_src];
   }
 
-  // Validate the final config
-  validateConfig(_settings);
+  // Validate before publishing so a bad reload never leaves invalid settings cached
+  validateConfig(next);
+  _settings = next;
 
   // Warn if production environment has insecure session cookies
   const isProd = process.env.ENVIRONMENT === 'production';
-  if (isProd && !_settings.security.session.secure_cookie) {
+  if (isProd && !next.security.session.secure_cookie) {
     console.warn(
       'WARNING: Running in production with secure_cookie=false. ' +
       'Session cookies will be transmitted over HTTP. ' +
@@ -574,7 +575,12 @@ export function getSettings(): UISettings {
     );
   }
 
-  return _settings;
+  return next;
+}
+
+// Re-installs a previously validated config (used when a hot reload fails)
+export function restoreSettings(prev: UISettings): void {
+  _settings = prev;
 }
 
 // For testing only - clears the cached settings and agent name

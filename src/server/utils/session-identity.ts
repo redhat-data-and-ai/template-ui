@@ -128,7 +128,8 @@ export function toClientUserData(session?: SessionLike | null) {
 export function safePostLoginRedirect(redirectUri: unknown): string {
   if (typeof redirectUri !== "string") return "/";
   const path = redirectUri.trim();
-  if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/\\")) {
+  // Browsers strip tab/CR/LF and treat "\\" as "/", so "/\t/evil.com" would become "//evil.com".
+  if (!path.startsWith("/") || path.startsWith("//") || /[\t\r\n\\]/.test(path)) {
     return "/";
   }
   const pathname = path.split("?")[0] ?? "/";

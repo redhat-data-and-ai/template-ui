@@ -256,6 +256,59 @@ describe('ALL /api/proxy/agent/* (generic pass-through)', () => {
     expect(body).toHaveProperty('messages');
   });
 
+  it.each([
+    // light-my-request normalises literal/%2e dot segments before routing, so only
+    // encoded separators reach the handler in tests; the dot-segment check guards raw requests.
+    '/api/proxy/agent/threads%2f..%2fevals',
+    '/api/proxy/agent/threads%5cx',
+  ])('rejects traversal / encoded separators: %s', async (url) => {
+    const fetchMock = stubFetch(okJson({}));
+    const server = await buildTestServer();
+    const res = await server.inject({ method: 'GET', url });
+    expect(res.statusCode).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid or missing thread_id on the stream route', async () => {
+    const fetchMock = stubFetch(okJson({}));
+    const server = await buildTestServer();
+    for (const payload of [{ message: 'hi' }, { message: 'hi', thread_id: 'a/../../evals' }]) {
+      const res = await server.inject({
+        method: 'POST',
+        url: '/api/proxy/agent/v1/stream',
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not serve one user\'s cached thread state to another user', async () => {
+    const stateBodies = [{ messages: ['a-private'] }, { messages: ['b-own'] }];
+    let stateCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      String(url).includes('/personalization/consent')
+        ? okJson({ has_consent: true })
+        : okJson(stateBodies[stateCalls++] ?? {}),
+    ));
+    const server = await buildTestServer();
+    const get = (email: string) =>
+      server.inject({
+        method: 'GET',
+        url: '/api/proxy/agent/threads/shared-id/state',
+        headers: { 'x-auth-user-email': email, 'x-auth-access-token': 'tok' },
+      });
+
+    const a1 = await get('a@example.com');
+    const b = await get('b@example.com');
+    const a2 = await get('a@example.com');
+
+    expect(JSON.parse(a1.body).messages).toEqual(['a-private']);
+    expect(JSON.parse(b.body).messages).toEqual(['b-own']); // B reached the agent, not A's cache
+    expect(a2.headers['x-cache']).toBe('HIT'); // A still benefits from the cache
+    expect(stateCalls).toBe(2);
+  });
+
   it('forwards a 404 from the agent as-is', async () => {
     vi.stubGlobal(
       'fetch',
