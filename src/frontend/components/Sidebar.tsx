@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../redux/store';
 import {
   Button,
   Dropdown,
@@ -29,8 +31,10 @@ import {
   FolderMinus,
   ChevronDown,
   ChevronRight,
+  Workflow,
 } from 'lucide-react';
 import { logout } from '../services/logout';
+import { isPrivilegedUser } from '../lib/role-utils';
 import { cn } from '@/lib/utils';
 import type { SidebarChatItem, SidebarProject } from '../types/chat';
 import type { SubAgentInfo } from '../types/deep-agent';
@@ -78,7 +82,9 @@ function SidebarComponent({
   onUnassignAll,
 }: SidebarProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const agentHealth = useAgentHealth();
+  const workflowsEnabled = useSelector((state: RootState) => state.config.features?.temporal_support_enabled ?? false);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingChat, setEditingChat] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -109,12 +115,61 @@ function SidebarComponent({
     [projects],
   );
 
+  const workflowChats = useMemo(
+    () =>
+      filteredChats.filter(
+        (c) => c.source === 'temporal_workflow' && c.workflow_name,
+      ),
+    [filteredChats],
+  );
+
+  const workflowChatsByName = useMemo(() => {
+    const map = new Map<string, SidebarChatItem[]>();
+    for (const chat of workflowChats) {
+      if (chat.workflow_name) {
+        const existing = map.get(chat.workflow_name) ?? [];
+        existing.push(chat);
+        map.set(chat.workflow_name, existing);
+      }
+    }
+    return map;
+  }, [workflowChats]);
+
+  const workflowNames = useMemo(
+    () => [...workflowChatsByName.keys()].sort(),
+    [workflowChatsByName],
+  );
+
+  const [expandedWorkflows, setExpandedWorkflows] = useState<Map<string, boolean>>(new Map());
+
+  const isWorkflowExpanded = (name: string) => {
+    const explicit = expandedWorkflows.get(name);
+    if (explicit !== undefined) return explicit;
+    const chats = workflowChatsByName.get(name) ?? [];
+    return chats.some((c) => c.id === currentChatId);
+  };
+
+  const toggleWorkflow = (name: string) => {
+    setExpandedWorkflows((prev) => {
+      const next = new Map(prev);
+      next.set(name, !isWorkflowExpanded(name));
+      return next;
+    });
+  };
+
+  const workflowChatIds = useMemo(
+    () => new Set(workflowChats.map((c) => c.id)),
+    [workflowChats],
+  );
+
   const unassignedChats = useMemo(
     () =>
       filteredChats.filter(
-        (c) => !c.project_id || !knownProjectIds.has(c.project_id),
+        (c) =>
+          (!c.project_id || !knownProjectIds.has(c.project_id)) &&
+          !workflowChatIds.has(c.id),
       ),
-    [filteredChats, knownProjectIds],
+    [filteredChats, knownProjectIds, workflowChatIds],
   );
 
   const chatsByProject = useMemo(() => {
@@ -126,6 +181,52 @@ function SidebarComponent({
     }
     return map;
   }, [filteredChats, knownProjectIds]);
+
+  const formatRunTime = (timestamp: Date) => {
+    return timestamp.toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+  };
+
+  const renderWorkflowRunRow = (chat: SidebarChatItem) => {
+    const isActive = currentChatId === chat.id;
+    const isFailed = chat.workflow_status === 'failed';
+    const isSuccess = chat.workflow_status === 'success';
+    const statusIcon = isFailed ? '✗' : isSuccess ? '✓' : '●';
+    const statusColor = isFailed ? 'text-red-400' : isSuccess ? 'text-green-400' : 'text-muted-foreground';
+    return (
+      <li
+        key={chat.id}
+        className={cn(
+          'relative group rounded-lg transition-colors',
+          isActive ? 'bg-secondary text-foreground' : 'hover:bg-secondary/50',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectChat(chat.id)}
+          aria-current={isActive ? 'page' : undefined}
+          className={cn(
+            'w-full text-left text-sm px-2.5 py-1.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            isActive ? 'text-foreground' : 'text-foreground/70 hover:text-foreground',
+          )}
+        >
+          <span className="flex items-center gap-1.5">
+            <span className={cn('text-xs font-bold', statusColor)}>{statusIcon}</span>
+            <span className="truncate text-xs">{formatRunTime(chat.timestamp)}</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setDeletingChatId(chat.id); }}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
+          aria-label={`Delete workflow run ${formatRunTime(chat.timestamp)}`}
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </li>
+    );
+  };
 
   const isProjectExpanded = (projectId: string) => {
     if (expandedProjects[projectId] !== undefined) return expandedProjects[projectId];
@@ -436,6 +537,87 @@ function SidebarComponent({
                             <li className="px-2.5 py-1 text-xs text-muted-foreground">No chats</li>
                           ) : (
                             projectChats.map((chat) => renderChatRow(chat))
+                          )}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {/* Workflows section — requires FEATURE_ENABLE_TEMPORAL_SUPPORT + privileged role */}
+        {workflowsEnabled && isPrivilegedUser() && (
+          <>
+            <div className="shrink-0 px-3 pt-3 pb-1.5">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflow Schedules</p>
+            </div>
+            <div className="px-1.5 mb-2">
+              <button
+                type="button"
+                onClick={() => navigate('/workflows')}
+                className={cn(
+                  'w-full text-left text-sm px-2.5 py-2 rounded-lg flex items-center gap-2 transition-colors',
+                  location.pathname === '/workflows'
+                    ? 'bg-secondary text-foreground'
+                    : 'text-foreground/70 hover:text-foreground hover:bg-secondary/50',
+                )}
+              >
+                <Workflow className="w-4 h-4 shrink-0" />
+                <span>Manage Schedules</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {workflowNames.length > 0 && (
+          <ul className="px-1.5 space-y-0.5 list-none mb-2" aria-label="Workflow runs">
+            {workflowNames.map((name) => {
+              const expanded = isWorkflowExpanded(name);
+              const wfChats = workflowChatsByName.get(name) ?? [];
+              return (
+                <li key={`wf-${name}`}>
+                  <div className="rounded-lg transition-colors">
+                    <div className="group relative flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => toggleWorkflow(name)}
+                        className="shrink-0 p-1.5 text-muted-foreground hover:text-foreground"
+                        aria-expanded={expanded}
+                        aria-label={`${expanded ? 'Collapse' : 'Expand'} ${name}`}
+                      >
+                        {expanded ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <div className="flex-1 min-w-0 flex items-center gap-1.5 py-1.5 pr-2 text-sm">
+                        <Workflow className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate font-medium">{name}</span>
+                        <span className="text-xs text-muted-foreground shrink-0">
+                          {wfChats.length >= 20 ? '20+' : wfChats.length}
+                        </span>
+                      </div>
+                    </div>
+                    {expanded && (
+                      <div
+                        className="border-s border-sidebar-border/80"
+                        style={{
+                          marginInlineStart: '1.75rem',
+                          paddingInlineStart: '0.5rem',
+                        }}
+                      >
+                        <ul
+                          className="pb-1 space-y-0.5 list-none max-h-48 overflow-y-auto chat-scroll"
+                          aria-label={`${name} runs`}
+                        >
+                          {wfChats.length === 0 ? (
+                            <li className="px-2.5 py-1 text-xs text-muted-foreground">No runs</li>
+                          ) : (
+                            wfChats.map((chat) => renderWorkflowRunRow(chat))
                           )}
                         </ul>
                       </div>

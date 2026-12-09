@@ -108,6 +108,7 @@ interface FeaturesConfig {
   auth_enabled: boolean;
   mcp_dcr_enabled: boolean;
   mcp_apps_enabled: boolean;
+  temporal_support_enabled: boolean;
 }
 
 interface AgentConfig {
@@ -167,6 +168,7 @@ const DEFAULTS: UISettings = {
     mcp_dcr_enabled: true,
     mcp_apps_enabled: true,
     memory_enabled: true,
+    temporal_support_enabled: false,
   },
   agent: {
     endpoint: "",
@@ -421,6 +423,9 @@ function applyEnvOverrides(config: UISettings): void {
   }
   if (process.env.FEATURE_MCP_APPS_ENABLED !== undefined) {
     config.features.mcp_apps_enabled = process.env.FEATURE_MCP_APPS_ENABLED === "true";
+  }
+  if (process.env.FEATURE_ENABLE_TEMPORAL_SUPPORT !== undefined) {
+    config.features.temporal_support_enabled = process.env.FEATURE_ENABLE_TEMPORAL_SUPPORT === "true";
   }
   // Agent overrides
   if (process.env.AGENT_ENDPOINT) {

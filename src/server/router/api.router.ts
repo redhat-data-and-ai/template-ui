@@ -3,6 +3,7 @@ import { handleHistoryGet, handleStreamPost } from "../controllers/v1/agent.js";
 import { getSettings } from "../utils/settings.js";
 import authCheckPlugin from "../plugins/auth-check.plugin.js";
 import { toClientUserData } from "../utils/session-identity.js";
+import { serviceAccountRoutes } from "./service-accounts.router.js";
 
 interface StreamRequest {
   message: string;
@@ -118,6 +119,7 @@ async function apiRoutes(fastify: FastifyInstance) {
   // Protected routes — auth required
   await fastify.register(async (protectedRoutes) => {
     await protectedRoutes.register(authCheckPlugin);
+    await protectedRoutes.register(serviceAccountRoutes);
 
     protectedRoutes.post("/v1/stream", async (request: FastifyRequest<{ Body: StreamRequest }>, reply: FastifyReply) => {
       return handleStreamPost(protectedRoutes, request, reply);
@@ -125,6 +127,58 @@ async function apiRoutes(fastify: FastifyInstance) {
 
     protectedRoutes.get("/v1/history/:threadId", async (request: FastifyRequest<{ Params: { threadId: string } }>, reply: FastifyReply) => {
       return handleHistoryGet(protectedRoutes, request, reply);
+    });
+
+    // Workflow routes — proxy to agent's /api/workflows
+    const wfAgentHost = (() => {
+      const cfg = getSettings();
+      return cfg.agent.endpoint || process.env.AGENT_HOST || "http://localhost:5002";
+    })();
+
+    async function proxyWorkflow(request: FastifyRequest, reply: FastifyReply, agentPath: string) {
+      if (!getSettings().features.temporal_support_enabled) {
+        return reply.code(404).send({ error: "Workflow support is not enabled" });
+      }
+      try {
+        const headers: Record<string, string> = {};
+        const accessToken = request.session?.token?.access_token;
+        if (accessToken) {
+          headers["Authorization"] = `Bearer ${accessToken}`;
+        }
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          headers["Content-Type"] = "application/json";
+        }
+        const cfg = getSettings();
+        const fetchOpts: RequestInit = {
+          method: request.method,
+          headers,
+          signal: AbortSignal.timeout(cfg.agent.timeout_ms),
+        };
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          fetchOpts.body = JSON.stringify(request.body ?? {});
+        }
+        const resp = await fetch(`${wfAgentHost}${agentPath}`, fetchOpts);
+        const data = await resp.text();
+        return reply.code(resp.status).header("Content-Type", "application/json").send(data);
+      } catch {
+        return reply.code(502).send({ error: "Agent unreachable" });
+      }
+    }
+
+    protectedRoutes.get("/workflows", async (request, reply) => {
+      return proxyWorkflow(request, reply, "/api/workflows");
+    });
+
+    protectedRoutes.post("/workflows", async (request, reply) => {
+      return proxyWorkflow(request, reply, "/api/workflows");
+    });
+
+    protectedRoutes.all("/workflows/*", async (request, reply) => {
+      const subpath = (request.params as Record<string, string>)["*"] || "";
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(decodeURIComponent(subpath))) {
+        return reply.code(400).send({ error: "Invalid path" });
+      }
+      return proxyWorkflow(request, reply, `/api/workflows/${subpath}`);
     });
   });
 }

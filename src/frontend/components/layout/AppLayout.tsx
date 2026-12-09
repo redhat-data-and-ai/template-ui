@@ -157,9 +157,26 @@ export function AppLayout({ children }: AppLayoutProps) {
       const initialClientCreatedIds = new Set([...initialChatIds].filter(isClientCreatedChat));
       try {
         dispatch(setLoadingThreads(true));
-        const history = await withProjectThreads(
-          await getAllThreadsByUserId(window.USER_DATA.preferred_username || window.USER_DATA.sub),
+        const allThreads = await getAllThreadsByUserId(window.USER_DATA.preferred_username || window.USER_DATA.sub);
+
+        // Cap workflow threads to latest 10 per workflow name
+        const workflowBuckets = new Map<string, typeof allThreads>();
+        const regularChats: typeof allThreads = [];
+        for (const t of allThreads) {
+          if (t.workflow_name) {
+            const bucket = workflowBuckets.get(t.workflow_name) ?? [];
+            bucket.push(t);
+            workflowBuckets.set(t.workflow_name, bucket);
+          } else {
+            regularChats.push(t);
+          }
+        }
+        const cappedWorkflows = [...workflowBuckets.values()].flatMap((bucket) =>
+          bucket.slice(0, 20),
         );
+        const filtered = [...regularChats, ...cappedWorkflows];
+
+        const history = await withProjectThreads(filtered);
 
         const backendIds = new Set(history.map((t) => t.id));
         const local = store.getState().chats.chats;
@@ -182,6 +199,15 @@ export function AppLayout({ children }: AppLayoutProps) {
         const backendProjectMap = new Map(
           history.map((t) => [t.id, t.project_id ?? null] as const),
         );
+        const backendSourceMap = new Map(
+          history.map((t) => [t.id, t.source ?? null] as const),
+        );
+        const backendWorkflowNameMap = new Map(
+          history.map((t) => [t.id, t.workflow_name ?? null] as const),
+        );
+        const backendWorkflowStatusMap = new Map(
+          history.map((t) => [t.id, t.workflow_status ?? null] as const),
+        );
 
         const survivingWithTitles = surviving.map((c) => {
           const backendTitle = backendTitleMap.get(c.id);
@@ -201,6 +227,11 @@ export function AppLayout({ children }: AppLayoutProps) {
           ) {
             updated.project_id = backendProjectMap.get(c.id);
           }
+          if (backendIds.has(c.id)) {
+            updated.source = backendSourceMap.get(c.id) ?? null;
+            updated.workflow_name = backendWorkflowNameMap.get(c.id) ?? null;
+            updated.workflow_status = backendWorkflowStatusMap.get(c.id) ?? null;
+          }
           return updated;
         });
 
@@ -216,6 +247,9 @@ export function AppLayout({ children }: AppLayoutProps) {
             historicalActivities: {},
             feedback: {},
             project_id: t.project_id ?? null,
+            source: t.source ?? null,
+            workflow_name: t.workflow_name ?? null,
+            workflow_status: t.workflow_status ?? null,
           }));
 
         const reconciled = [...survivingWithTitles, ...added].sort(
@@ -294,6 +328,9 @@ export function AppLayout({ children }: AppLayoutProps) {
             ? (chat.messages[0].content as string).substring(0, 60) + '...'
             : chat.preview,
         project_id: chat.project_id,
+        source: chat.source,
+        workflow_name: chat.workflow_name,
+        workflow_status: chat.workflow_status,
       })),
     [chats]
   );
