@@ -24,7 +24,7 @@ function jsonResponse(status: number, body: unknown) {
 
 async function buildApp(session: FakeSession): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
-  app.decorateRequest('session', null);
+  app.decorateRequest('session', null as any);
   app.addHook('onRequest', async (request) => {
     (request as any).session = session;
   });

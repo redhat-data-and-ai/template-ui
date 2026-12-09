@@ -107,13 +107,13 @@ let session: SessionLike;
 
 async function buildApp(sso?: { getNewAccessTokenUsingRefreshToken: (...a: any[]) => any }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
-  app.decorateRequest('session', null);
+  app.decorateRequest('session', null as any);
   app.decorateRequest('requestId', '');
   app.addHook('onRequest', async (req) => {
     (req as any).session = session;
     (req as any).requestId = 'req-1';
   });
-  if (sso) app.decorate('redhatSSO', sso);
+  if (sso) app.decorate('redhatSSO', sso as any);
   await app.register(proxyRoutes, { prefix: '/api' });
   await app.ready();
   return app;

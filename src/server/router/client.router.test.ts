@@ -27,7 +27,7 @@ const realReadFile = fsp.readFile;
 async function buildApp(): Promise<FastifyInstance> {
   const { clientRoutes } = await import('./client.router.js');
   const instance = Fastify({ logger: false });
-  instance.decorateRequest('session', null);
+  instance.decorateRequest('session', null as any);
   instance.addHook('onRequest', async (req) => {
     (req as any).session = session;
   });
