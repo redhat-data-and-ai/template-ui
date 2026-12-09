@@ -264,7 +264,9 @@ describe('ldap-client', () => {
   describe('closeLdapClient', () => {
     it('can be called safely', async () => {
       const { closeLdapClient } = await freshModule();
-      await closeLdapClient();
+      await expect(closeLdapClient()).resolves.toBeUndefined();
+      // No client was ever bound, so there is nothing to unbind
+      expect(mocks.unbind).not.toHaveBeenCalled();
     });
   });
 });
