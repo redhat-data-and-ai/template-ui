@@ -219,7 +219,7 @@ function SidebarComponent({
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); onDeleteChat(chat.id); }}
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
           aria-label={`Delete workflow run ${formatRunTime(chat.timestamp)}`}
         >
           <Trash2 className="w-3 h-3" />

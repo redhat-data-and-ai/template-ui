@@ -136,6 +136,9 @@ async function apiRoutes(fastify: FastifyInstance) {
     })();
 
     async function proxyWorkflow(request: FastifyRequest, reply: FastifyReply, agentPath: string) {
+      if (!getSettings().features.temporal_support_enabled) {
+        return reply.code(404).send({ error: "Workflow support is not enabled" });
+      }
       try {
         const headers: Record<string, string> = {};
         const accessToken = request.session?.token?.access_token;
@@ -145,7 +148,12 @@ async function apiRoutes(fastify: FastifyInstance) {
         if (request.method !== "GET" && request.method !== "HEAD") {
           headers["Content-Type"] = "application/json";
         }
-        const fetchOpts: RequestInit = { method: request.method, headers };
+        const cfg = getSettings();
+        const fetchOpts: RequestInit = {
+          method: request.method,
+          headers,
+          signal: AbortSignal.timeout(cfg.agent.timeout_ms),
+        };
         if (request.method !== "GET" && request.method !== "HEAD") {
           fetchOpts.body = JSON.stringify(request.body ?? {});
         }
@@ -167,6 +175,9 @@ async function apiRoutes(fastify: FastifyInstance) {
 
     protectedRoutes.all("/workflows/*", async (request, reply) => {
       const subpath = (request.params as Record<string, string>)["*"] || "";
+      if (/(?:^|\/)\.\.(?:\/|$)/.test(decodeURIComponent(subpath))) {
+        return reply.code(400).send({ error: "Invalid path" });
+      }
       return proxyWorkflow(request, reply, `/api/workflows/${subpath}`);
     });
   });

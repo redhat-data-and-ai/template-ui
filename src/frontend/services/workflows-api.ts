@@ -60,7 +60,7 @@ async function wfFetch(path: string, init?: RequestInit): Promise<Response> {
   }
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (response.status === 401) {
-    window.location.href = '/auth/refresh';
+    window.location.href = buildAppPath('/auth/refresh');
   }
   return response;
 }
@@ -105,7 +105,7 @@ export interface WorkflowDetail {
 }
 
 export async function getWorkflow(id: string): Promise<WorkflowDetail> {
-  const res = await wfFetch(`${base()}/${id}`);
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}`);
   if (!res.ok) {
     throw new Error(`Failed to load schedule details (HTTP ${res.status})`);
   }
@@ -117,7 +117,7 @@ export async function updateWorkflow(id: string, updates: {
   description?: string; timeout_minutes?: number; retries?: number;
   notification?: NotificationConfig;
 }): Promise<void> {
-  const res = await wfFetch(`${base()}/${id}`, { method: 'PUT', body: JSON.stringify(updates) });
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(updates) });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to update schedule');
@@ -125,7 +125,7 @@ export async function updateWorkflow(id: string, updates: {
 }
 
 export async function deleteWorkflow(id: string): Promise<void> {
-  const res = await wfFetch(`${base()}/${id}`, { method: 'DELETE' });
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to delete schedule');
@@ -134,7 +134,7 @@ export async function deleteWorkflow(id: string): Promise<void> {
 }
 
 export async function triggerWorkflow(id: string): Promise<void> {
-  const res = await wfFetch(`${base()}/${id}/trigger`, { method: 'POST', body: '{}' });
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}/trigger`, { method: 'POST', body: '{}' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to trigger workflow');
@@ -143,7 +143,7 @@ export async function triggerWorkflow(id: string): Promise<void> {
 }
 
 export async function pauseWorkflow(id: string): Promise<void> {
-  const res = await wfFetch(`${base()}/${id}/pause`, { method: 'POST', body: '{}' });
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}/pause`, { method: 'POST', body: '{}' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to pause schedule');
@@ -152,7 +152,7 @@ export async function pauseWorkflow(id: string): Promise<void> {
 }
 
 export async function resumeWorkflow(id: string): Promise<void> {
-  const res = await wfFetch(`${base()}/${id}/resume`, { method: 'POST', body: '{}' });
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}/resume`, { method: 'POST', body: '{}' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Failed' }));
     throw new Error(err.detail || err.message || 'Failed to resume schedule');
@@ -161,7 +161,7 @@ export async function resumeWorkflow(id: string): Promise<void> {
 }
 
 export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
-  const res = await wfFetch(`${base()}/${id}/runs`);
+  const res = await wfFetch(`${base()}/${encodeURIComponent(id)}/runs`);
   if (!res.ok) {
     throw new Error(`Failed to load workflow runs (HTTP ${res.status})`);
   }

@@ -6,6 +6,7 @@ import {
   ChevronDown, ChevronRight, CheckCircle2, XCircle, AlertCircle, Bell, History, Pencil,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { buildAppPath } from '../lib/app-paths';
 import { ServiceAccountForm } from '../components/ServiceAccountForm';
 import { isPrivilegedUser } from '../lib/role-utils';
 import { listServiceAccounts } from '../services/service-accounts-api';
@@ -72,6 +73,7 @@ function statusIcon(status: string) {
       </span>
     );
   }
+  if (s.includes('timed_out') || s.includes('timeout')) return <AlertCircle className="w-3.5 h-3.5 text-orange-400" />;
   if (s.includes('canceled') || s.includes('terminated') || s === '4' || s === '5') return <XCircle className="w-3.5 h-3.5 text-yellow-400" />;
   return <AlertCircle className="w-3.5 h-3.5 text-muted-foreground" />;
 }
@@ -83,6 +85,7 @@ function statusLabel(status: string): string {
   if (s.includes('1') || s.includes('running')) return 'Running';
   if (s === '4' || s.includes('canceled')) return 'Canceled';
   if (s === '5' || s.includes('terminated')) return 'Terminated';
+  if (s.includes('timed_out') || s.includes('timeout')) return 'Timed Out';
   return status;
 }
 
@@ -445,7 +448,7 @@ export function WorkflowsPage() {
   // Proactive token refresh every 4 minutes to prevent 401 on long sessions
   useEffect(() => {
     const interval = setInterval(() => {
-      fetch('/auth/refresh', { credentials: 'include' }).catch(() => {});
+      fetch(buildAppPath('/auth/refresh'), { credentials: 'include' }).catch(() => {});
     }, 4 * 60 * 1000);
     return () => clearInterval(interval);
   }, []);
@@ -619,12 +622,13 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return Number.isNaN(n) ? fallback : n;
   };
 
-  const isValidEmail = (email: string): boolean => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const isValidEmail = (email: string): boolean => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim());
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !prompt || !cron) { setError('Name, prompt, and cron are required.'); return; }
     if (!accounts.includes(sa)) { setError('Select a registered service account.'); return; }
+    if (retries < 1) { setError('At least 1 retry is required.'); return; }
     if (needsApproval) { setError('Both consent and auto-approve must be accepted to create a schedule.'); return; }
     if (emailEnabled) {
       const emails = emailRecipients.split(',').map(e => e.trim()).filter(Boolean);
@@ -640,7 +644,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
         await updateWorkflow(name, {
           prompt: prompt || undefined,
           cron: cron || undefined,
-          description: description || undefined,
+          description,
           service_account: sa,
           timeout_minutes: timeoutMin,
           retries,
@@ -686,8 +690,13 @@ function CreateModal({ onClose, onCreated, editMode }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+    <dialog
+      aria-label={isEdit ? `Edit Schedule: ${editMode!.name}` : 'Create Schedule'}
+      className="fixed inset-0 m-auto max-h-[85vh] w-[calc(100%_-_2rem)] max-w-lg overflow-hidden rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+      ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
+      onClose={onClose}
+    >
+      <div className="flex flex-col max-h-[85vh]">
         <div className="px-6 py-4 border-b border-border shrink-0">
           <h2 className="text-base font-semibold text-foreground">{isEdit ? `Edit Schedule: ${editMode!.name}` : 'Create Schedule'}</h2>
           <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a cron. You can also create schedules via chat.'}</p>
@@ -801,7 +810,7 @@ function CreateModal({ onClose, onCreated, editMode }: {
                     </div>
                     <div>
                       <label htmlFor="wf-retries" className="block text-xs font-medium text-foreground mb-1">Retries</label>
-                      <input id="wf-retries" name="retries" type="number" value={retries} onChange={(e) => setRetries(parseNumber(e.target.value, 3))} min={0} max={10} className={inputClass} />
+                      <input id="wf-retries" name="retries" type="number" value={retries} onChange={(e) => setRetries(parseNumber(e.target.value, 3))} min={1} max={10} className={inputClass} />
                     </div>
                   </div>
                 </div>
@@ -876,6 +885,6 @@ function CreateModal({ onClose, onCreated, editMode }: {
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }
