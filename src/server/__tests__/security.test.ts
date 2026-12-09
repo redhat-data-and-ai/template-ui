@@ -269,14 +269,14 @@ describe('Security: Config Path Validation', () => {
     delete process.env.UI_CONFIG_PATH;
   });
 
-  it('should reject path traversal attempts', () => {
-    const maliciousPaths = generatePathTraversalPayloads();
+  it('should reject nonexistent config paths', () => {
+    const badPaths = generatePathTraversalPayloads();
 
-    for (const path of maliciousPaths) {
+    for (const path of badPaths) {
       process.env.UI_CONFIG_PATH = path;
       resetSettings();
 
-      expect(() => getSettings()).toThrow();
+      expect(() => getSettings()).toThrow(/Config file not found/);
     }
   });
 

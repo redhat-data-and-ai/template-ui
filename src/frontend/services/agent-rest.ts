@@ -16,6 +16,9 @@ export interface Thread {
   messages: Message[];
   updatedAt?: string;
   project_id?: string | null;
+  source?: string | null;
+  workflow_name?: string | null;
+  workflow_status?: string | null;
 }
 
 /**
@@ -172,7 +175,7 @@ export async function getAllThreadsByUserId(userId: string): Promise<Thread[]> {
       headers: getAuthHeaders(),
       body: JSON.stringify({
         metadata: { user_identity: userId },
-        limit: 50,
+        limit: 500,
       }),
     });
   } catch {
@@ -197,6 +200,9 @@ export async function getAllThreadsByUserId(userId: string): Promise<Thread[]> {
       messages: [],
       updatedAt: t.updated_at || t.created_at,
       project_id: t.metadata?.project_id ?? null,
+      source: t.metadata?.source ?? null,
+      workflow_name: t.metadata?.workflow_name ?? null,
+      workflow_status: t.metadata?.workflow_status ?? null,
     }));
 }
 
