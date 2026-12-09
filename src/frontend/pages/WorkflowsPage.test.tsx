@@ -31,9 +31,11 @@ it('updates a running execution while its schedule card is open', async () => {
     return Response.json({ used: 1, limit: 2, remaining: 1, can_create: true });
   }));
 
-  await act(async () => { render(<MemoryRouter><WorkflowsPage /></MemoryRouter>); });
+  render(<MemoryRouter><WorkflowsPage /></MemoryRouter>);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   const schedule = screen.getByRole('button', { name: 'report schedule, active' });
-  await act(async () => { fireEvent.click(schedule); });
+  fireEvent.click(schedule);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(within(screen.getByRole('table')).getByText('Running')).toBeVisible();
 
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
@@ -100,14 +102,15 @@ it.each([
   render(<MemoryRouter><WorkflowsPage /></MemoryRouter>);
 
   const actionButton = await screen.findByRole('button', { name: action });
-  await act(async () => { fireEvent.click(actionButton); });
+  fireEvent.click(actionButton);
 
-  expect(screen.getByRole('button', { name: nextAction })).toBeEnabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: nextAction })).toBeEnabled());
   expect(screen.getByRole('button', { name: `report schedule, ${next}` })).toBeVisible();
   expect(api.mock.calls.filter(([url]) => url === actionPath)).toHaveLength(1);
   expect(api.mock.calls.filter(([url]) => url === '/api/workflows')).toHaveLength(2);
 
   const refresh = screen.getByRole('button', { name: 'Refresh' });
-  await act(async () => { fireEvent.click(refresh); });
-  expect(screen.getByRole('button', { name: action })).toBeEnabled();
+  fireEvent.click(refresh);
+  await waitFor(() => expect(screen.getByRole('button', { name: action })).toBeEnabled());
+  expect(api.mock.calls.filter(([url]) => url === '/api/workflows')).toHaveLength(3);
 });

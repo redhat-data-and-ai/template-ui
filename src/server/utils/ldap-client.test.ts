@@ -4,12 +4,13 @@ const mocks = {
   search: vi.fn().mockResolvedValue({ searchEntries: [] }),
   bind: vi.fn().mockResolvedValue(undefined),
   unbind: vi.fn().mockResolvedValue(undefined),
+  clientOptions: vi.fn(),
 };
 
 vi.mock('ldapts', () => ({
   Client: class MockClient {
     isConnected = true;
-    constructor(_opts?: any) {}
+    constructor(opts?: any) { mocks.clientOptions(opts); }
     bind(...args: any[]) { return mocks.bind(...args); }
     search(...args: any[]) { return mocks.search(...args); }
     unbind(...args: any[]) { return mocks.unbind(...args); }
@@ -42,6 +43,7 @@ describe('ldap-client', () => {
     mocks.search.mockReset().mockResolvedValue({ searchEntries: [] });
     mocks.bind.mockReset().mockResolvedValue(undefined);
     mocks.unbind.mockReset().mockResolvedValue(undefined);
+    mocks.clientOptions.mockReset();
     redisMock.enabled = false;
     redisMock.get.mockReset().mockResolvedValue(null);
     redisMock.setex.mockReset();
@@ -97,6 +99,25 @@ describe('ldap-client', () => {
         'uid=svc-user,ou=users,dc=example,dc=com',
         'secret',
       );
+    });
+  });
+
+  describe('TLS options', () => {
+    it('verifies the server certificate by default', async () => {
+      delete process.env.LDAP_TLS_VERIFY;
+      const { isUserInGroup } = await freshModule();
+      await isUserInGroup('user1', 'test-group');
+      expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({ tlsOptions: {} }));
+    });
+
+    it('disables certificate verification when LDAP_TLS_VERIFY=false', async () => {
+      process.env.LDAP_TLS_VERIFY = 'false';
+      const { isUserInGroup } = await freshModule();
+      await isUserInGroup('user1', 'test-group');
+      expect(mocks.clientOptions).toHaveBeenCalledWith(expect.objectContaining({
+        url: 'ldaps://ldap.example.com',
+        tlsOptions: { rejectUnauthorized: false },
+      }));
     });
   });
 

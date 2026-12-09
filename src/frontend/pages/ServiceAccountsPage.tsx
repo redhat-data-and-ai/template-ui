@@ -126,7 +126,7 @@ export function ServiceAccountsPage() {
             </ModalFooter>
           </Modal>
         )}
-        {loading && <p role="status" className="text-sm text-muted-foreground">Loading service accounts…</p>}
+        {loading && <output className="block text-sm text-muted-foreground">Loading service accounts…</output>}
         {!loading && !error && accounts.length === 0 && <p className="text-sm text-muted-foreground">No service accounts registered.</p>}
         {accounts.length > 0 && (
           <ul className="m-0! flex list-none! flex-col gap-2 p-0!">

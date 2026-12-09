@@ -63,6 +63,35 @@ interface SidebarProps {
   onUnassignAll?: (projectId: string) => Promise<boolean>;
 }
 
+/** Code-unit order, identical to the default `Array.prototype.sort()` ordering for strings. */
+const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
+function workflowStatusDisplay(status: string | null | undefined): { icon: string; color: string } {
+  if (status === 'failed') return { icon: '✗', color: 'text-red-400' };
+  if (status === 'success') return { icon: '✓', color: 'text-green-400' };
+  return { icon: '●', color: 'text-muted-foreground' };
+}
+
+function ManageSchedulesLink({ isActive, onOpen }: Readonly<{ isActive: boolean; onOpen: () => void }>) {
+  return (
+    <div className="px-1.5 mb-2">
+      <button
+        type="button"
+        onClick={onOpen}
+        className={cn(
+          'w-full text-left text-sm px-2.5 py-2 rounded-lg flex items-center gap-2 transition-colors',
+          isActive
+            ? 'bg-secondary text-foreground'
+            : 'text-foreground/70 hover:text-foreground hover:bg-secondary/50',
+        )}
+      >
+        <Workflow className="w-4 h-4 shrink-0" />
+        <span>Manage Schedules</span>
+      </button>
+    </div>
+  );
+}
+
 function SidebarComponent({
   userName = 'User',
   currentChatId,
@@ -136,7 +165,7 @@ function SidebarComponent({
   }, [workflowChats]);
 
   const workflowNames = useMemo(
-    () => [...workflowChatsByName.keys()].sort(),
+    () => [...workflowChatsByName.keys()].sort(compareCodeUnits),
     [workflowChatsByName],
   );
 
@@ -190,10 +219,7 @@ function SidebarComponent({
 
   const renderWorkflowRunRow = (chat: SidebarChatItem) => {
     const isActive = currentChatId === chat.id;
-    const isFailed = chat.workflow_status === 'failed';
-    const isSuccess = chat.workflow_status === 'success';
-    const statusIcon = isFailed ? '✗' : isSuccess ? '✓' : '●';
-    const statusColor = isFailed ? 'text-red-400' : isSuccess ? 'text-green-400' : 'text-muted-foreground';
+    const { icon: statusIcon, color: statusColor } = workflowStatusDisplay(chat.workflow_status);
     return (
       <li
         key={chat.id}
@@ -554,21 +580,10 @@ function SidebarComponent({
             <div className="shrink-0 px-3 pt-3 pb-1.5">
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Workflow Schedules</p>
             </div>
-            <div className="px-1.5 mb-2">
-              <button
-                type="button"
-                onClick={() => navigate('/workflows')}
-                className={cn(
-                  'w-full text-left text-sm px-2.5 py-2 rounded-lg flex items-center gap-2 transition-colors',
-                  location.pathname === '/workflows'
-                    ? 'bg-secondary text-foreground'
-                    : 'text-foreground/70 hover:text-foreground hover:bg-secondary/50',
-                )}
-              >
-                <Workflow className="w-4 h-4 shrink-0" />
-                <span>Manage Schedules</span>
-              </button>
-            </div>
+            <ManageSchedulesLink
+              isActive={location.pathname === '/workflows'}
+              onOpen={() => navigate('/workflows')}
+            />
           </>
         )}
 

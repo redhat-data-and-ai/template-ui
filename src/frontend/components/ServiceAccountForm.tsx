@@ -2,11 +2,21 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@patternfly/react-core';
 import { registerServiceAccount, rotateServiceAccount } from '../services/service-accounts-api';
 
-export function ServiceAccountForm({ account, onSaved, onCancel }: {
+function formText(data: FormData, field: string): string {
+  const value = data.get(field);
+  return typeof value === 'string' ? value : '';
+}
+
+function submitLabel(busy: boolean, account?: string): string {
+  if (busy) return 'Saving…';
+  return account ? 'Save credentials' : 'Create account';
+}
+
+export function ServiceAccountForm({ account, onSaved, onCancel }: Readonly<{
   account?: string;
   onSaved: (name: string) => void;
   onCancel: () => void;
-}) {
+}>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -14,13 +24,13 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const password = String(data.get('password'));
+    const password = formText(data, 'password');
     setBusy(true);
     setError('');
     try {
       let name = account;
       if (name) await rotateServiceAccount(name, password);
-      else name = await registerServiceAccount({ username: String(data.get('username')).trim(), password });
+      else name = await registerServiceAccount({ username: formText(data, 'username').trim(), password });
       form.reset();
       onSaved(name);
     } catch (err) {
@@ -48,7 +58,7 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: {
             readOnly={!!account}
             required={!account}
             maxLength={account ? undefined : 63}
-            pattern={account ? undefined : '[a-z0-9][a-z0-9._\\-]{0,62}'}
+            pattern={account ? undefined : String.raw`[a-z0-9][a-z0-9._\-]{0,62}`}
             title={account ? undefined : 'Start with a lowercase letter or digit. Use lowercase letters, digits, dots, underscores, or hyphens.'}
             className={`${input} read-only:bg-muted read-only:text-muted-foreground`}
             autoFocus={!account}
@@ -61,7 +71,7 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: {
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4 sm:px-6">
         <Button type="button" variant="secondary" onClick={onCancel} isDisabled={busy}>Cancel</Button>
-        <Button type="submit" isDisabled={busy}>{busy ? 'Saving…' : account ? 'Save credentials' : 'Create account'}</Button>
+        <Button type="submit" isDisabled={busy}>{submitLabel(busy, account)}</Button>
       </div>
     </form>
   );

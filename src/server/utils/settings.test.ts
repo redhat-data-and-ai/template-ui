@@ -280,6 +280,14 @@ branding:
     expect(settings.features.auth_enabled).toBe(false);
   });
 
+  it.each([
+    ["true", true],
+    ["false", false],
+  ])("overrides temporal_support_enabled from FEATURE_ENABLE_TEMPORAL_SUPPORT=%s", (value, expected) => {
+    process.env.FEATURE_ENABLE_TEMPORAL_SUPPORT = value;
+    expect(getSettings().features.temporal_support_enabled).toBe(expected);
+  });
+
   it("should merge partial YAML with defaults", () => {
     const partialYaml = `
 branding:
