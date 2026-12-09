@@ -15,7 +15,8 @@ function encryptCredentials(key: Buffer, username: string, password: string): st
   header[0] = 0x80;
   header.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)), 1);
   const iv = randomBytes(16);
-  const cipher = createCipheriv("aes-128-cbc", key.subarray(16), iv);
+  // AES-CBC is required by the Fernet format the agent decrypts; the HMAC below authenticates it.
+  const cipher = createCipheriv("aes-128-cbc", key.subarray(16), iv); // NOSONAR: Fernet requires AES-CBC; HMAC-SHA256 makes it authenticated
   const payload = Buffer.concat([
     header, iv, cipher.update(JSON.stringify({ username, password }), "utf8"), cipher.final(),
   ]);
