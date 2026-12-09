@@ -110,6 +110,7 @@ export function RulesEditor() {
                   {rule.content}
                 </p>
                 <button
+                  type="button"
                   onClick={() => {
                     dispatch(removeRule(rule.id));
                     void dispatch(persistRemoveRule(rule.id));

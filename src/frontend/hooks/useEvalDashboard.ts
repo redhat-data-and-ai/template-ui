@@ -31,6 +31,61 @@ export interface EvalDashboardState {
   clearAuthRequired: () => void;
 }
 
+const TERMINAL_STATUSES = ['completed', 'failed', 'error', 'no_dataset'];
+
+const TRIGGER_ERROR_MESSAGES: Record<number, string> = {
+  429: 'Too many requests — wait a moment and try again.',
+  503: 'Eval service unavailable — try again shortly.',
+  502: 'Could not reach the eval runner — check your deployment.',
+};
+
+function removeAuthEntry(list: McpAuthRequired[], name: string): McpAuthRequired[] {
+  return list.filter((s) => s.name !== name);
+}
+
+function extractAuthRequired(data: Record<string, unknown>): McpAuthRequired[] | undefined {
+  return (data.auth_required ?? (data.detail as Record<string, unknown>)?.auth_required) as
+    | McpAuthRequired[]
+    | undefined;
+}
+
+function extractBackendMessage(data: Record<string, unknown>): string | null {
+  if (typeof data.message === 'string') return data.message;
+  const detail = data.detail as Record<string, unknown> | undefined;
+  if (typeof detail?.message === 'string') return detail.message;
+  if (typeof data.detail === 'string') return data.detail;
+  return null;
+}
+
+function triggerErrorMessage(status: number, data: Record<string, unknown>): string {
+  return (
+    TRIGGER_ERROR_MESSAGES[status] ??
+    extractBackendMessage(data) ??
+    `Trigger failed (${status}) — check the agent logs.`
+  );
+}
+
+function extractPayload(data: Record<string, unknown>): Record<string, unknown> {
+  return (data.detail && typeof data.detail === 'object' ? data.detail : data) as Record<
+    string,
+    unknown
+  >;
+}
+
+function isAlreadyRunning(payload: Record<string, unknown>): boolean {
+  return (
+    payload.eval_status === 'in_progress' &&
+    typeof payload.message === 'string' &&
+    Boolean(payload.message)
+  );
+}
+
+/** Message to show once an eval reaches a terminal state, or null if it has not. */
+function terminalStatusMessage(status: string): string | null {
+  if (!TERMINAL_STATUSES.includes(status)) return null;
+  return status === 'completed' ? 'Eval completed. Showing latest result.' : '';
+}
+
 /** Orchestrates eval trigger, status polling, history, and trends into a single dashboard state object. */
 export function useEvalDashboard(): EvalDashboardState {
   const { state: evalState, refresh: refreshStatus } = useEvalStatus();
@@ -152,13 +207,18 @@ export function useEvalDashboard(): EvalDashboardState {
     const handler = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       const msg = event.data as { type?: string; mcp_name?: string } | null;
-      if (msg?.type === 'mcp_oauth_done' && msg.mcp_name) {
-        setAuthRequired((prev) => prev.filter((s) => s.name !== msg.mcp_name));
+      const name = msg?.type === 'mcp_oauth_done' ? msg.mcp_name : undefined;
+      if (name) {
+        setAuthRequired((prev) => removeAuthEntry(prev, name));
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
   }, [authRequired.length]);
+
+  const setTriggerStateIfMounted = useCallback((next: ActionState) => {
+    if (mountedRef.current) setTriggerState(next);
+  }, []);
 
   const trigger = useCallback(
     async (force: boolean) => {
@@ -180,37 +240,23 @@ export function useEvalDashboard(): EvalDashboardState {
           signal: AbortSignal.timeout(15_000),
         });
         const data = (await res.json()) as Record<string, unknown>;
-        if (res.status === 403) {
-          const authReq = (data.auth_required ?? (data.detail as Record<string, unknown>)?.auth_required) as Array<{ name: string; connect_url: string }> | undefined;
-          if (authReq?.length) {
-            setAuthRequired(authReq);
-            setTriggerState({ status: 'idle', message: '' });
-            return;
-          }
+        const authReq = res.status === 403 ? extractAuthRequired(data) : undefined;
+        if (authReq?.length) {
+          setAuthRequired(authReq);
+          setTriggerState({ status: 'idle', message: '' });
+          return;
         }
         // Non-403 response — clear any stale auth prompt
         if (mountedRef.current) setAuthRequired([]);
         if (!res.ok) {
-          const errFriendly: Record<number, string> = {
-            429: 'Too many requests — wait a moment and try again.',
-            503: 'Eval service unavailable — try again shortly.',
-            502: 'Could not reach the eval runner — check your deployment.',
-          };
-          const backendMsg =
-            typeof data.message === 'string' ? data.message :
-            typeof (data.detail as Record<string, unknown>)?.message === 'string'
-              ? (data.detail as Record<string, unknown>).message as string
-              : typeof data.detail === 'string' ? data.detail : null;
-          if (mountedRef.current) setTriggerState({
+          setTriggerStateIfMounted({
             status: 'error',
-            message: errFriendly[res.status] ?? backendMsg ?? `Trigger failed (${res.status}) — check the agent logs.`,
+            message: triggerErrorMessage(res.status, data),
           });
           return;
         }
 
-        const payload = (data.detail && typeof data.detail === 'object'
-          ? data.detail
-          : data) as Record<string, unknown>;
+        const payload = extractPayload(data);
         const doneMessage = evalTriggerDoneMessage({
           cached: payload.cached,
           eval_status: payload.eval_status as string | undefined,
@@ -233,12 +279,8 @@ export function useEvalDashboard(): EvalDashboardState {
         // New run starting — clear cached flag
         if (mountedRef.current) setIsCached(false);
 
-        if (
-          payload.eval_status === 'in_progress' &&
-          typeof payload.message === 'string' &&
-          payload.message
-        ) {
-          if (mountedRef.current) setTriggerState({
+        if (isAlreadyRunning(payload)) {
+          setTriggerStateIfMounted({
             status: 'success',
             message: 'Eval already running — check back shortly.',
           });
@@ -246,7 +288,7 @@ export function useEvalDashboard(): EvalDashboardState {
           return;
         }
 
-        if (mountedRef.current) setTriggerState({
+        setTriggerStateIfMounted({
           status: 'success',
           message: 'Eval queued — running in background.',
         });
@@ -260,22 +302,17 @@ export function useEvalDashboard(): EvalDashboardState {
         if (timeoutRef.current !== null) clearTimeout(timeoutRef.current);
         timeoutRef.current = setTimeout(() => {
           if (!mountedRef.current) return;
-          const terminal = ['completed', 'failed', 'error', 'no_dataset'];
-          if (terminal.includes(evalStatusRef.current)) {
-            setTriggerState({
-              status: 'success',
-              message: evalStatusRef.current === 'completed'
-                ? 'Eval completed. Showing latest result.'
-                : '',
-            });
+          const message = terminalStatusMessage(evalStatusRef.current);
+          if (message !== null) {
+            setTriggerState({ status: 'success', message });
             setTriggeredAt(null);
           }
         }, 2000);
       } catch {
-        if (mountedRef.current) setTriggerState({ status: 'error', message: 'Network error — could not reach the eval service.' });
+        setTriggerStateIfMounted({ status: 'error', message: 'Network error — could not reach the eval service.' });
       }
     },
-    [refetchHistory, refetchTrends],
+    [refetchHistory, refetchTrends, setTriggerStateIfMounted],
   );
 
   return {

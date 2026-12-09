@@ -91,6 +91,8 @@ function SidebarComponent({
   const [editingProject, setEditingProject] = useState<SidebarProject | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
   const [assignMenuChatId, setAssignMenuChatId] = useState<string | null>(null);
+  const toggleAssignMenu = (chatId: string) =>
+    setAssignMenuChatId((id) => (id === chatId ? null : chatId));
 
   const assignHandler = onAssignThread ?? (async () => false);
   const drag = useSidebarDragDrop(assignHandler);
@@ -241,9 +243,7 @@ function SidebarComponent({
                     <MenuToggle
                       ref={toggleRef}
                       variant="plain"
-                      onClick={() =>
-                        setAssignMenuChatId((id) => (id === chat.id ? null : chat.id))
-                      }
+                      onClick={() => toggleAssignMenu(chat.id)}
                       isExpanded={assignMenuChatId === chat.id}
                       aria-label={`Add to project: ${chat.title}`}
                       icon={<FolderPlus className="w-3 h-3" />}

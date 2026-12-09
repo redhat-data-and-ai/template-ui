@@ -51,6 +51,95 @@ export type StreamCallback = {
   onMetadata?: (data: StreamMetadataPayload) => void;
 };
 
+type ChunkData = Extract<SSEEvent, { kind: 'chunk' }>['data'];
+type TokenChunk = Extract<ChunkData, { type: 'token' }>;
+
+function dispatchToken(data: TokenChunk, callbacks: StreamCallback): void {
+  if (!data.part) {
+    callbacks.onToken(data.content, data.message_id);
+  } else if (data.replace) {
+    callbacks.onToken(data.content, data.message_id, data.part, true);
+  } else {
+    callbacks.onToken(data.content, data.message_id, data.part);
+  }
+}
+
+function dispatchChunk(data: ChunkData, callbacks: StreamCallback): void {
+  if (data.type === 'token') {
+    dispatchToken(data, callbacks);
+  } else if (data.type === 'draft_discard') {
+    callbacks.onDraftDiscard?.();
+  } else if (data.type === 'interrupt') {
+    callbacks.onInterrupt(data.content);
+  } else {
+    callbacks.onMessage(data.content);
+  }
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/** Best-effort error message from a non-OK response body (message, then error, then detail). */
+async function readHttpErrorMessage(response: Response): Promise<string> {
+  const fallback = `HTTP error! status: ${response.status}`;
+  try {
+    const body = await response.json() as Record<string, unknown>;
+    if (nonEmptyString(body?.message)) return body.message;
+    if (nonEmptyString(body?.error)) return body.error;
+    if (nonEmptyString(body?.detail)) return body.detail;
+  } catch {
+    // Response body is not JSON or unreadable — keep generic message
+  }
+  return fallback;
+}
+
+async function buildHttpError(response: Response): Promise<Error> {
+  if (response.status === 429) {
+    const retrySeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'));
+    triggerRateLimit(retrySeconds);
+  }
+  const errorMessage = await readHttpErrorMessage(response);
+  const err: Error & { status?: number } = new Error(errorMessage);
+  err.status = response.status;
+  return err;
+}
+
+function toError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  if (typeof error === 'string') return new Error(error);
+  try {
+    return new Error(JSON.stringify(error));
+  } catch {
+    return new Error('Unknown stream error');
+  }
+}
+
+function buildStreamHeaders(request: StreamRequest): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (request.token) {
+    headers['X-Token'] = request.token;
+  }
+  return headers;
+}
+
+function buildStreamBody(request: StreamRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    message: request.resume
+      ? request.resumeResponses
+      : request.message,
+    thread_id: request.threadId || 'default-thread',
+    session_id: request.threadId || 'default-session',
+    user_id: request.userId,
+    stream_tokens: true,
+  };
+  if (request.resume) body.resume = true;
+  if (request.projectId) body.project_id = request.projectId;
+  return body;
+}
+
 export class StreamingManager {
   private abortController: AbortController | null = null;
 
@@ -101,51 +190,38 @@ export class StreamingManager {
 
   private handleEvents(events: SSEEvent[], callbacks: StreamCallback): void {
     for (const event of events) {
-      switch (event.kind) {
-        case 'done':
-          break;
-        case 'error':
-          this.streamError = new Error(event.message);
-          void callbacks.onError(this.streamError);
-          break;
-        case 'mcp_status': {
-          callbacks.onMcpStatus?.({
-            tool: event.data.tool,
-            status: event.data.status,
-            timestamp: Date.now(),
-          });
-          break;
-        }
-        case 'metadata': {
-          callbacks.onMetadata?.(event.data);
-          break;
-        }
-        case 'chunk': {
-          const { chunk_id: chunkId } = event.data;
-          if (this.processedChunkIds.has(chunkId)) {
-            break;
-          }
-          this.processedChunkIds.add(chunkId);
+      this.handleEvent(event, callbacks);
+    }
+  }
 
-          if (event.data.type === 'token') {
-            if (event.data.part) {
-              if (event.data.replace) {
-                callbacks.onToken(event.data.content, event.data.message_id, event.data.part, true);
-              } else {
-                callbacks.onToken(event.data.content, event.data.message_id, event.data.part);
-              }
-            } else {
-              callbacks.onToken(event.data.content, event.data.message_id);
-            }
-          } else if (event.data.type === 'draft_discard') {
-            callbacks.onDraftDiscard?.();
-          } else if (event.data.type === 'interrupt') {
-            callbacks.onInterrupt(event.data.content);
-          } else {
-            callbacks.onMessage(event.data.content);
-          }
+  private handleEvent(event: SSEEvent, callbacks: StreamCallback): void {
+    switch (event.kind) {
+      case 'done':
+        break;
+      case 'error':
+        this.streamError = new Error(event.message);
+        void callbacks.onError(this.streamError);
+        break;
+      case 'mcp_status': {
+        callbacks.onMcpStatus?.({
+          tool: event.data.tool,
+          status: event.data.status,
+          timestamp: Date.now(),
+        });
+        break;
+      }
+      case 'metadata': {
+        callbacks.onMetadata?.(event.data);
+        break;
+      }
+      case 'chunk': {
+        const { chunk_id: chunkId } = event.data;
+        if (this.processedChunkIds.has(chunkId)) {
           break;
         }
+        this.processedChunkIds.add(chunkId);
+        dispatchChunk(event.data, callbacks);
+        break;
       }
     }
   }
@@ -170,27 +246,12 @@ export class StreamingManager {
       ? `${request.apiUrl}/v1/stream`
       : buildAgentApiUrl('/v1/stream');
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (request.token) {
-      headers['X-Token'] = request.token;
-    }
+    const headers = buildStreamHeaders(request);
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
     try {
-      const body: Record<string, unknown> = {
-        message: request.resume
-          ? request.resumeResponses
-          : request.message,
-        thread_id: request.threadId || 'default-thread',
-        session_id: request.threadId || 'default-session',
-        user_id: request.userId,
-        stream_tokens: true,
-      };
-      if (request.resume) body.resume = true;
-      if (request.projectId) body.project_id = request.projectId;
+      const body = buildStreamBody(request);
 
       const response = await fetch(streamUrl, {
         method: 'POST',
@@ -201,26 +262,7 @@ export class StreamingManager {
       });
 
       if (!response.ok) {
-        if (response.status === 429) {
-          const retrySeconds = parseRetryAfterSeconds(response.headers.get('Retry-After'));
-          triggerRateLimit(retrySeconds);
-        }
-        let errorMessage = `HTTP error! status: ${response.status}`;
-        try {
-          const body = await response.json() as Record<string, unknown>;
-          if (typeof body?.message === 'string' && body.message.length > 0) {
-            errorMessage = body.message;
-          } else if (typeof body?.error === 'string' && body.error.length > 0) {
-            errorMessage = body.error;
-          } else if (typeof body?.detail === 'string' && body.detail.length > 0) {
-            errorMessage = body.detail;
-          }
-        } catch {
-          // Response body is not JSON or unreadable — keep generic message
-        }
-        const err: Error & { status?: number } = new Error(errorMessage);
-        err.status = response.status;
-        throw err;
+        throw await buildHttpError(response);
       }
 
       unmarkChatAsClientCreated(request.threadId);
@@ -233,62 +275,66 @@ export class StreamingManager {
       this.setStatus('streaming');
       callbacks.onStatusChange('streaming');
 
-      const decoder = new TextDecoder();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (value !== undefined) {
-          const chunkText = decoder.decode(value, { stream: true });
-          this.handleEvents(this.processor.feed(chunkText), callbacks);
-        }
-        if (done) {
-          break;
-        }
-      }
-
-      const flushText = decoder.decode();
-      if (flushText.length > 0) {
-        this.handleEvents(this.processor.feed(flushText), callbacks);
-      }
-
-      if (this.streamError) {
-        this.setStatus('error');
-        callbacks.onStatusChange('error');
-      } else {
-        this.setStatus('idle');
-        callbacks.onStatusChange('idle');
-        callbacks.onDone();
-      }
+      await this.consumeStream(reader, callbacks);
+      this.finishStream(callbacks);
     } catch (error: unknown) {
       unmarkChatAsClientCreated(request.threadId);
-
-      let err: Error;
-      if (error instanceof Error) {
-        err = error;
-      } else if (typeof error === 'string') {
-        err = new Error(error);
-      } else {
-        try {
-          err = new Error(JSON.stringify(error));
-        } catch {
-          err = new Error('Unknown stream error');
-        }
-      }
-
-      if (err.name === 'AbortError') {
-        if (this.abortController === controller || this.abortController === null) {
-          this.setStatus('cancelled');
-          callbacks.onStatusChange('cancelled');
-        }
-      } else {
-        this.setStatus('error');
-        callbacks.onStatusChange('error');
-        await callbacks.onError(err);
-      }
+      await this.handleStreamFailure(toError(error), controller, callbacks);
     } finally {
       reader?.releaseLock?.();
       if (this.abortController === controller) this.abortController = null;
     }
+  }
+
+  private async consumeStream(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    callbacks: StreamCallback,
+  ): Promise<void> {
+    const decoder = new TextDecoder();
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (value !== undefined) {
+        const chunkText = decoder.decode(value, { stream: true });
+        this.handleEvents(this.processor.feed(chunkText), callbacks);
+      }
+      if (done) {
+        break;
+      }
+    }
+
+    const flushText = decoder.decode();
+    if (flushText.length > 0) {
+      this.handleEvents(this.processor.feed(flushText), callbacks);
+    }
+  }
+
+  private finishStream(callbacks: StreamCallback): void {
+    if (this.streamError) {
+      this.setStatus('error');
+      callbacks.onStatusChange('error');
+    } else {
+      this.setStatus('idle');
+      callbacks.onStatusChange('idle');
+      callbacks.onDone();
+    }
+  }
+
+  private async handleStreamFailure(
+    err: Error,
+    controller: AbortController,
+    callbacks: StreamCallback,
+  ): Promise<void> {
+    if (err.name === 'AbortError') {
+      if (this.abortController === controller || this.abortController === null) {
+        this.setStatus('cancelled');
+        callbacks.onStatusChange('cancelled');
+      }
+      return;
+    }
+    this.setStatus('error');
+    callbacks.onStatusChange('error');
+    await callbacks.onError(err);
   }
 
   cancel(): void {

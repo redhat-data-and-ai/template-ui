@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Plus, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Turn, ToolCall, ToolCallArg, CaseTag } from './eval-dataset-types';
@@ -28,6 +28,13 @@ export function SingleTurnForm({
   onDescriptionChange,
 }: SingleTurnFormProps) {
   const [keywordsExpanded, setKeywordsExpanded] = useState(false);
+  const fieldId = useId();
+  const nameId = `${fieldId}-name`;
+  const descriptionId = `${fieldId}-description`;
+  const tagLabelId = `${fieldId}-tag`;
+  const userMessageId = `${fieldId}-user-message`;
+  const expectedResponseId = `${fieldId}-expected-response`;
+  const intentId = `${fieldId}-intent`;
 
   const isHitl = tag === 'hitl';
   const safeTurn = normTurn(turn);
@@ -79,10 +86,11 @@ export function SingleTurnForm({
     <div className="space-y-5">
       {/* Name */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={nameId} className="text-sm font-medium text-foreground">
           Test Case Name <span className="text-red-500">*</span>
         </label>
         <input
+          id={nameId}
           type="text"
           value={name}
           onChange={(e) => onNameChange(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
@@ -95,10 +103,11 @@ export function SingleTurnForm({
 
       {/* Description */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={descriptionId} className="text-sm font-medium text-foreground">
           Description <span className="text-red-500">*</span>
         </label>
         <input
+          id={descriptionId}
           type="text"
           value={description}
           onChange={(e) => onDescriptionChange(e.target.value)}
@@ -109,10 +118,10 @@ export function SingleTurnForm({
 
       {/* Tag */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <span id={tagLabelId} className="text-sm font-medium text-foreground">
           Tag <span className="text-red-500">*</span>
-        </label>
-        <div className="grid grid-cols-2 gap-3">
+        </span>
+        <div role="group" aria-labelledby={tagLabelId} className="grid grid-cols-2 gap-3">
           {([
             { value: 'non_hitl' as CaseTag, label: 'Non-HITL', desc: 'Automated evaluation, no human approval' },
             { value: 'hitl' as CaseTag, label: 'HITL approval', desc: 'Requires human-in-the-loop approval step' },
@@ -137,10 +146,11 @@ export function SingleTurnForm({
 
       {/* Query */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={userMessageId} className="text-sm font-medium text-foreground">
           What does the user ask? <span className="text-red-500">*</span>
         </label>
         <textarea
+          id={userMessageId}
           value={safeTurn.userMessage}
           onChange={(e) => updateTurn({ userMessage: e.target.value })}
           rows={3}
@@ -151,10 +161,11 @@ export function SingleTurnForm({
 
       {/* Expected response */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={expectedResponseId} className="text-sm font-medium text-foreground">
           What should the agent respond with? <span className="text-red-500">*</span>
         </label>
         <textarea
+          id={expectedResponseId}
           value={safeTurn.expectedResponse}
           onChange={(e) => updateTurn({ expectedResponse: e.target.value })}
           rows={3}
@@ -168,9 +179,10 @@ export function SingleTurnForm({
         <>
           {/* User intent */}
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-foreground">What is the user trying to accomplish?</label>
+            <label htmlFor={intentId} className="text-sm font-medium text-foreground">What is the user trying to accomplish?</label>
             <p className="text-xs text-muted-foreground">Optional. Describes the underlying goal for intent evaluation.</p>
             <textarea
+              id={intentId}
               value={safeTurn.expectedIntent}
               onChange={(e) => updateTurn({ expectedIntent: e.target.value })}
               rows={2}
@@ -243,7 +255,7 @@ export function SingleTurnForm({
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <label className="text-sm font-medium text-foreground">Expected tool calls <span className="text-muted-foreground font-normal">(Actions)</span></label>
+                <span className="text-sm font-medium text-foreground">Expected tool calls <span className="text-muted-foreground font-normal">(Actions)</span></span>
                 <p className="text-xs text-muted-foreground">Optional. Define which tools the agent should call.</p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer gap-2">
@@ -285,7 +297,7 @@ export function SingleTurnForm({
                     onChange={(e) => updateTurn({ toolCallOrdered: e.target.checked })}
                     className="w-4 h-4 accent-primary cursor-pointer"
                   />
-                  Tool calls must be in exact order
+                  {'Tool calls must be in exact order'}
                   <span className="text-muted-foreground/60 text-xs">(default: any order)</span>
                 </label>
 

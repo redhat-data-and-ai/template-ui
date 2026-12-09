@@ -29,62 +29,69 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function parseTokenChunk(parsed: Record<string, unknown>, chunkId: number): SSEChunk | null {
+  const contentUnknown = parsed.content;
+  if (typeof contentUnknown !== 'string') return null;
+  const msgId = typeof parsed.message_id === 'string' ? parsed.message_id : undefined;
+  const part = parsed.part === 'thinking' || parsed.part === 'text' ? parsed.part : undefined;
+  const replace = parsed.replace === true ? true : undefined;
+  return { type: 'token', content: contentUnknown, chunk_id: chunkId, message_id: msgId, part, replace };
+}
+
+/** Interrupt values may arrive JSON-encoded; non-JSON plain text is preserved as a string. */
+function decodeInterruptValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    // non-JSON plain-text interrupt value — preserve as string
+    return value;
+  }
+}
+
+function parseInterruptChunk(contentUnknown: unknown, chunkId: number): SSEChunk | null {
+  if (!isRecord(contentUnknown)) return null;
+  const rawValue = decodeInterruptValue(contentUnknown.value);
+  return {
+    type: 'interrupt',
+    content: {
+      ...(typeof contentUnknown.id === 'string' ? { id: contentUnknown.id } : {}),
+      value: (isRecord(rawValue) || typeof rawValue === 'string' ? rawValue : {}) as HITLInterruptValue | string,
+      resumable: contentUnknown.resumable === true,
+    },
+    chunk_id: chunkId,
+  };
+}
+
+function parseMessageChunk(contentUnknown: unknown, chunkId: number): SSEChunk | null {
+  if (typeof contentUnknown !== 'object' || contentUnknown === null) {
+    return null;
+  }
+  return {
+    type: 'message',
+    content: contentUnknown as Message,
+    chunk_id: chunkId,
+  };
+}
+
 /** Parse `data:` payload into an SSEChunk or null if invalid. */
 function parseSSEChunkPayload(parsed: unknown): SSEChunk | null {
   if (!isRecord(parsed)) return null;
   const type = parsed.type;
+  const chunkId = parsed.chunk_id;
   if (type === 'draft_discard') {
-    const chunkId = parsed.chunk_id;
-    if (typeof chunkId === 'number' && Number.isFinite(chunkId)) {
-      return { type: 'draft_discard', chunk_id: chunkId };
-    }
-    return null;
+    return isFiniteNumber(chunkId) ? { type: 'draft_discard', chunk_id: chunkId } : null;
   }
   if (type !== 'token' && type !== 'message' && type !== 'interrupt') return null;
-  const chunkIdRaw = parsed.chunk_id;
-  if (typeof chunkIdRaw !== 'number' || !Number.isFinite(chunkIdRaw)) {
-    return null;
-  }
-  const contentUnknown = parsed.content;
+  if (!isFiniteNumber(chunkId)) return null;
 
-  if (type === 'token') {
-    if (typeof contentUnknown !== 'string') return null;
-    const msgId = typeof parsed.message_id === 'string' ? parsed.message_id : undefined;
-    const part = parsed.part === 'thinking' || parsed.part === 'text' ? parsed.part : undefined;
-    const replace = parsed.replace === true ? true : undefined;
-    return { type: 'token', content: contentUnknown, chunk_id: chunkIdRaw, message_id: msgId, part, replace };
-  }
-
-  if (type === 'interrupt') {
-    if (!isRecord(contentUnknown)) return null;
-    let rawValue: unknown = contentUnknown.value;
-    if (typeof rawValue === 'string') {
-      try {
-        rawValue = JSON.parse(rawValue);
-      } catch {
-        // non-JSON plain-text interrupt value — preserve as string
-      }
-    }
-    return {
-      type: 'interrupt',
-      content: {
-        ...(typeof contentUnknown.id === 'string' ? { id: contentUnknown.id } : {}),
-        value: (isRecord(rawValue) || typeof rawValue === 'string' ? rawValue : {}) as HITLInterruptValue | string,
-        resumable: contentUnknown.resumable === true,
-      },
-      chunk_id: chunkIdRaw,
-    };
-  }
-
-  if (typeof contentUnknown !== 'object' || contentUnknown === null) {
-    return null;
-  }
-
-  return {
-    type: 'message',
-    content: contentUnknown as Message,
-    chunk_id: chunkIdRaw,
-  };
+  if (type === 'token') return parseTokenChunk(parsed, chunkId);
+  if (type === 'interrupt') return parseInterruptChunk(parsed.content, chunkId);
+  return parseMessageChunk(parsed.content, chunkId);
 }
 
 /**
@@ -137,6 +144,57 @@ function parseMetadataPayload(parsed: unknown): SSEMetadataPayload | null {
   return { run_id, trace_id, thread_id };
 }
 
+/** Parse one SSE event block (text between blank lines) into an SSEEvent, or null to skip it. */
+function parseSegment(segment: string): SSEEvent | null {
+  const trimmed = segment.trim();
+  if (trimmed === '') return null;
+
+  const dataPayload = extractDataPayload(trimmed);
+  if (dataPayload === null) return null;
+
+  const normalized = dataPayload.trim();
+  if (normalized === '[DONE]' || normalized === 'DONE') {
+    return { kind: 'done' };
+  }
+
+  const sseEventName = extractEventType(trimmed);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(normalized) as unknown;
+  } catch {
+    return {
+      kind: 'error',
+      message: 'Malformed SSE chunk: invalid JSON',
+    };
+  }
+
+  return parseJsonEvent(parsed, sseEventName);
+}
+
+function parseJsonEvent(parsed: unknown, sseEventName: string | null): SSEEvent {
+  const mcpStatus = parseMcpStatusPayload(parsed, sseEventName);
+  if (mcpStatus) return { kind: 'mcp_status', data: mcpStatus };
+
+  const metadata = parseMetadataPayload(parsed);
+  if (metadata) return { kind: 'metadata', data: metadata };
+
+  if (isRecord(parsed) && parsed.type === 'error') {
+    const errMsg = typeof parsed.message === 'string' ? parsed.message : 'Agent stream error';
+    return { kind: 'error', message: errMsg };
+  }
+
+  const chunk = parseSSEChunkPayload(parsed);
+  if (chunk === null) {
+    return {
+      kind: 'error',
+      message: 'Malformed SSE chunk: invalid message shape',
+    };
+  }
+
+  return { kind: 'chunk', data: chunk };
+}
+
 export class SSEProcessor {
   private buffer = '';
 
@@ -150,59 +208,8 @@ export class SSEProcessor {
     this.buffer = segments.pop() ?? '';
 
     for (const segment of segments) {
-      const trimmed = segment.trim();
-      if (trimmed === '') continue;
-
-      const dataPayload = extractDataPayload(trimmed);
-      if (dataPayload === null) continue;
-
-      const normalized = dataPayload.trim();
-      if (normalized === '[DONE]' || normalized === 'DONE') {
-        events.push({ kind: 'done' });
-        continue;
-      }
-
-      const sseEventName = extractEventType(trimmed);
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(normalized) as unknown;
-      } catch {
-        events.push({
-          kind: 'error',
-          message: 'Malformed SSE chunk: invalid JSON',
-        });
-        continue;
-      }
-
-      const mcpStatus = parseMcpStatusPayload(parsed, sseEventName);
-      if (mcpStatus) {
-        events.push({ kind: 'mcp_status', data: mcpStatus });
-        continue;
-      }
-
-      const metadata = parseMetadataPayload(parsed);
-      if (metadata) {
-        events.push({ kind: 'metadata', data: metadata });
-        continue;
-      }
-
-      if (isRecord(parsed) && parsed.type === 'error') {
-        const errMsg = typeof parsed.message === 'string' ? parsed.message : 'Agent stream error';
-        events.push({ kind: 'error', message: errMsg });
-        continue;
-      }
-
-      const chunk = parseSSEChunkPayload(parsed);
-      if (chunk === null) {
-        events.push({
-          kind: 'error',
-          message: 'Malformed SSE chunk: invalid message shape',
-        });
-        continue;
-      }
-
-      events.push({ kind: 'chunk', data: chunk });
+      const event = parseSegment(segment);
+      if (event) events.push(event);
     }
 
     return events;

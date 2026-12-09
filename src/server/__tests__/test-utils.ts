@@ -54,7 +54,7 @@ export function parseCookieHeader(setCookieHeader: string | string[]): CookieAtt
       attrs.sameSite = part.split('=')[1].toLowerCase() as any;
     }
     if (lower.startsWith('max-age=')) {
-      attrs.maxAge = parseInt(part.split('=')[1]);
+      attrs.maxAge = Number.parseInt(part.split('=')[1]);
     }
     if (lower.startsWith('path=')) {
       attrs.path = part.split('=')[1];

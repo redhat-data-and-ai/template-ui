@@ -85,6 +85,26 @@ export class ProbeAwareLogController extends LogController {
   }
 }
 
+/** Build CSP connect-src, adding the agent endpoint's origin when it is a valid URL. */
+function buildConnectSrc(
+  base: string[],
+  agentEndpoint: string | undefined,
+  fastify: FastifyInstance,
+): string[] {
+  const connectSrc = [...base];
+  if (!agentEndpoint) return connectSrc;
+  try {
+    const agentUrl = new URL(agentEndpoint);
+    const agentOrigin = `${agentUrl.protocol}//${agentUrl.host}`;
+    if (!connectSrc.includes(agentOrigin)) {
+      connectSrc.push(agentOrigin);
+    }
+  } catch {
+    fastify.log.warn('Invalid agent.endpoint URL, not added to CSP connect-src');
+  }
+  return connectSrc;
+}
+
 export async function setupServer(): Promise<FastifyInstance> {
   const cfg = getSettings();
 
@@ -139,19 +159,7 @@ export async function setupServer(): Promise<FastifyInstance> {
   if (cfg.security.helmet.enabled) {
     const csp = cfg.security.helmet.csp;
 
-    // Build connect-src with agent endpoint
-    const connectSrc = [...csp.connect_src];
-    if (cfg.agent.endpoint) {
-      try {
-        const agentUrl = new URL(cfg.agent.endpoint);
-        const agentOrigin = `${agentUrl.protocol}//${agentUrl.host}`;
-        if (!connectSrc.includes(agentOrigin)) {
-          connectSrc.push(agentOrigin);
-        }
-      } catch {
-        fastify.log.warn('Invalid agent.endpoint URL, not added to CSP connect-src');
-      }
-    }
+    const connectSrc = buildConnectSrc(csp.connect_src, cfg.agent.endpoint, fastify);
 
     await fastify.register(import("@fastify/helmet"), {
       crossOriginEmbedderPolicy: cfg.security.helmet.cross_origin_embedder_policy,

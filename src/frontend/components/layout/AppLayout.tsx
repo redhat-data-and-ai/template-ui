@@ -94,6 +94,19 @@ async function withProjectThreads(history: Thread[]): Promise<Thread[]> {
   }
 }
 
+type ThreadMessages = Awaited<ReturnType<typeof getThreadState>>;
+
+/** Title derived from the first human message, truncated to 40 chars, else the fallback title. */
+function titleFromMessages(msgs: ThreadMessages, fallbackTitle: string | undefined): string {
+  const first = msgs.find(m => m.type === 'human');
+  const content = first ? String(first.content) : '';
+  return content.length > 40 ? content.substring(0, 40) + '...' : content || fallbackTitle || 'Chat';
+}
+
+function chatIdsInProject(chats: ChatItem[], projectId: string): string[] {
+  return chats.filter((c) => c.project_id === projectId).map((c) => c.id);
+}
+
 interface AppLayoutProps {
   children: React.ReactNode;
 }
@@ -238,11 +251,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                 id: topThread.id,
                 updates: {
                   messages: msgs,
-                  title: (() => {
-                    const first = msgs.find(m => m.type === 'human');
-                    const content = first ? String(first.content) : '';
-                    return content.length > 40 ? content.substring(0, 40) + '...' : content || topThread.title || 'Chat';
-                  })(),
+                  title: titleFromMessages(msgs, topThread.title),
                 },
               }));
             }
@@ -376,20 +385,16 @@ export function AppLayout({ children }: AppLayoutProps) {
       }
 
       dispatch(addToast({ title: 'Project deleted', variant: 'success' }));
+      const localChatIds = chatIdsInProject(chats, projectId);
       if (missing) {
-        for (const chat of chats) {
-          if (chat.project_id === projectId) {
-            dispatch(updateChat({ id: chat.id, updates: { project_id: null } }));
-          }
+        for (const id of localChatIds) {
+          dispatch(updateChat({ id, updates: { project_id: null } }));
         }
         if (location.pathname.startsWith(`/project/${projectId}`)) {
           navigate('/');
         }
         return true;
       }
-      const localChatIds = chats
-        .filter((c) => c.project_id === projectId)
-        .map((c) => c.id);
       const allIds = new Set([...deletedThreadIds, ...localChatIds]);
       if (
         location.pathname.startsWith(`/project/${projectId}`) ||

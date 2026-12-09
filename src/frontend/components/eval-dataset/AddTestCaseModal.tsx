@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type { TestCase, Turn, CaseTag } from './eval-dataset-types';
+import type { TestCase, Turn, ToolCall, CaseTag } from './eval-dataset-types';
 import { emptyTurn } from './eval-dataset-utils';
 import { SingleTurnForm } from './SingleTurnForm';
 import { MultiTurnForm } from './MultiTurnForm';
@@ -20,6 +20,21 @@ const MULTI_TAGS: CaseTag[] = ['multi_turn'];
 /** Determines whether a test case is single-turn or multi-turn based on its tag. */
 function modeFromCase(tc: TestCase): Mode {
   return MULTI_TAGS.includes(tc.tag) ? 'multi' : 'single';
+}
+
+/** Drops argument rows with an empty key from a tool call. */
+function cleanToolCall(tc: ToolCall): ToolCall {
+  return { ...tc, arguments: tc.arguments.filter((a) => a.key.trim() !== '') };
+}
+
+/** Strips empty argument rows and unnamed tool calls; clears tool calls entirely when they're disabled. */
+function cleanTurn(t: Turn): Turn {
+  return {
+    ...t,
+    expectedToolCalls: t.toolCallEnabled
+      ? t.expectedToolCalls.map(cleanToolCall).filter((tc) => tc.toolName.trim() !== '')
+      : [],
+  };
 }
 
 /** Modal dialog for creating or editing a test case with single-turn and multi-turn modes. */
@@ -65,17 +80,7 @@ export function AddTestCaseModal({ initialCase, onSave, onClose }: AddTestCaseMo
 
     // Strip empty argument rows and empty tool calls before saving so
     // Postgres doesn't store [{key:"", value:""}] noise.
-    const cleanedTurns = turns.map((t) => ({
-      ...t,
-      expectedToolCalls: t.toolCallEnabled
-        ? t.expectedToolCalls
-            .map((tc) => ({
-              ...tc,
-              arguments: tc.arguments.filter((a) => a.key.trim() !== ''),
-            }))
-            .filter((tc) => tc.toolName.trim() !== '')
-        : [],
-    }));
+    const cleanedTurns = turns.map(cleanTurn);
 
     const saved: TestCase = {
       id: initialCase?.id ?? crypto.randomUUID(),
@@ -106,6 +111,7 @@ export function AddTestCaseModal({ initialCase, onSave, onClose }: AddTestCaseMo
             {isEditing ? 'Edit Test Case' : 'Add Test Case'}
           </h2>
           <button
+            type="button"
             onClick={onClose}
             className="text-muted-foreground hover:text-foreground transition-colors"
             aria-label="Close"

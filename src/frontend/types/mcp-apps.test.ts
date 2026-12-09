@@ -386,3 +386,206 @@ describe("content / model-context helpers", () => {
     expect(mergeMessageWithMcpModelContext("Hi", "ctx")).toContain("ctx");
   });
 });
+
+describe("mcp-apps edge cases", () => {
+  const MIME = MCP_APP_RESOURCE_MIME_TYPE;
+  const DOC = "<!DOCTYPE html><html><body>x</body></html>";
+
+  it("parseMcpApp rejects non-objects and filters invalid nested fields", () => {
+    expect(parseMcpApp(null)).toBeNull();
+    expect(parseMcpApp("x")).toBeNull();
+    expect(parseMcpApp([1])).toBeNull();
+    expect(parseMcpApp({ server: "s", resourceUri: 5 })).toBeNull();
+    expect(
+      parseMcpApp({
+        server: "s",
+        resourceUri: "ui://s/a",
+        toolName: 3,
+        visibility: ["model", 7, "app"],
+        result: [1],
+        arguments: ["a"],
+      }),
+    ).toEqual({
+      server: "s",
+      resourceUri: "ui://s/a",
+      toolName: undefined,
+      visibility: ["model", "app"],
+      result: undefined,
+      arguments: undefined,
+    });
+  });
+
+  it("parseMcpAppResourceCsp handles invalid input, top-level lists and empty lists", () => {
+    expect(parseMcpAppResourceCsp(null)).toBeUndefined();
+    expect(parseMcpAppResourceCsp([])).toBeUndefined();
+    expect(parseMcpAppResourceCsp({ connectDomains: "x" })).toBeUndefined();
+    expect(parseMcpAppResourceCsp({ csp: { connectDomains: ["", 3] } })).toBeUndefined();
+    expect(
+      parseMcpAppResourceCsp({ frame_domains: ["https://f"], base_uri_domains: ["https://b"] }),
+    ).toEqual({
+      connectDomains: undefined,
+      resourceDomains: undefined,
+      frameDomains: ["https://f"],
+      baseUriDomains: ["https://b"],
+    });
+    expect(parseMcpAppResourceCsp({ baseUriDomains: ["https://b"] })?.baseUriDomains).toEqual([
+      "https://b",
+    ]);
+  });
+
+  it("extractCspFromResourceRead falls back to top-level _meta.ui and content.meta", () => {
+    expect(
+      extractCspFromResourceRead({
+        contents: [{}],
+        _meta: { ui: { csp: { connectDomains: ["https://top"] } } },
+      })?.connectDomains,
+    ).toEqual(["https://top"]);
+    expect(
+      extractCspFromResourceRead({
+        contents: [{ meta: { ui: { csp: { resourceDomains: ["https://m"] } } } }],
+      })?.resourceDomains,
+    ).toEqual(["https://m"]);
+    expect(extractCspFromResourceRead({})).toBeUndefined();
+  });
+
+  it("parseMcpAppResourcePermissions handles invalid and top-level permission maps", () => {
+    expect(parseMcpAppResourcePermissions(undefined)).toBeUndefined();
+    expect(parseMcpAppResourcePermissions({ permissions: { camera: true } })).toBeUndefined();
+    expect(parseMcpAppResourcePermissions({ microphone: {}, geolocation: {} })).toEqual({
+      microphone: {},
+      geolocation: {},
+    });
+    expect(
+      extractPermissionsFromResourceRead({ _meta: { ui: { permissions: { camera: {} } } } }),
+    ).toEqual({ camera: {} });
+  });
+
+  it("resolveCspAndPermissionsFromReadAndList handles missing list and malformed entries", () => {
+    expect(resolveCspAndPermissionsFromReadAndList("ui://a", {}, null)).toEqual({
+      csp: undefined,
+      permissions: undefined,
+    });
+    expect(
+      resolveCspAndPermissionsFromReadAndList(
+        "ui://a",
+        {},
+        { resources: [{ uri: "ui://a", _meta: [] }] },
+      ),
+    ).toEqual({ csp: undefined, permissions: undefined });
+    expect(
+      resolveCspAndPermissionsFromReadAndList(
+        "ui://a",
+        {},
+        { resources: [{ uri: "ui://a", meta: { ui: { csp: { connectDomains: ["https://c"] } } } }] },
+      ).csp?.connectDomains,
+    ).toEqual(["https://c"]);
+    expect(
+      resolveCspAndPermissionsFromReadAndList(
+        "ui://a",
+        { contents: [{ _meta: { ui: { csp: { connectDomains: ["https://r"] } } } }] },
+        { resources: [{ uri: "ui://other" }] },
+      ),
+    ).toEqual({ csp: { connectDomains: ["https://r"] }, permissions: undefined });
+  });
+
+  it("resolveCspAndPermissionsWithListFallback stops on abort, missing cursor and maxPages", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const listPage = vi.fn();
+    expect(
+      await resolveCspAndPermissionsWithListFallback("ui://a", {}, listPage, 20, ac.signal),
+    ).toEqual({ csp: undefined, permissions: undefined });
+    expect(listPage).not.toHaveBeenCalled();
+
+    const noCursor = vi.fn().mockResolvedValue({});
+    await resolveCspAndPermissionsWithListFallback("ui://a", {}, noCursor);
+    expect(noCursor).toHaveBeenCalledTimes(1);
+
+    const forever = vi.fn().mockResolvedValue({ resources: [{ uri: "ui://b" }], nextCursor: "n" });
+    await resolveCspAndPermissionsWithListFallback("ui://a", {}, forever, 3);
+    expect(forever).toHaveBeenCalledTimes(3);
+    expect(forever).toHaveBeenLastCalledWith("n");
+  });
+
+  it("validateMcpAppResourceRead covers each failure mode", () => {
+    expect(validateMcpAppResourceRead("https://x", {})).toMatch(/must use ui:\/\//);
+    expect(validateMcpAppResourceRead("ui://a", {})).toBe("UI resource read returned no contents");
+    expect(validateMcpAppResourceRead("ui://a", { contents: [{ text: DOC }] })).toMatch(
+      /got missing/,
+    );
+    expect(validateMcpAppResourceRead("ui://a", { contents: [{ mimeType: MIME }] })).toBe(
+      "UI resource content missing text/blob",
+    );
+    expect(
+      validateMcpAppResourceRead("ui://a", { contents: [{ mimeType: MIME, blob: "!!!" }] }),
+    ).toBe("UI resource content could not be decoded");
+    expect(
+      validateMcpAppResourceRead("ui://a", {
+        contents: [{ mimeType: MIME, text: "<!DOCTYPE html><body/>" }],
+      }),
+    ).toBe("UI resource is not a valid HTML5 document");
+  });
+
+  it("extractMcpAppHtmlFromResourceRead returns text, decoded blob, or null", async () => {
+    const { extractMcpAppHtmlFromResourceRead } = await import("./mcp-apps");
+    expect(extractMcpAppHtmlFromResourceRead({})).toBeNull();
+    expect(extractMcpAppHtmlFromResourceRead({ contents: [{ text: DOC }] })).toBe(DOC);
+    expect(extractMcpAppHtmlFromResourceRead({ contents: [{ blob: btoa(DOC) }] })).toBe(DOC);
+    expect(extractMcpAppHtmlFromResourceRead({ contents: [{ blob: 5 }] })).toBeNull();
+  });
+
+  it("withMcpAppArguments prefers mcpApp.arguments, then fallback, then {}", async () => {
+    const { withMcpAppArguments } = await import("./mcp-apps");
+    expect(withMcpAppArguments({ a: 1, arguments: { x: 1 } }, { y: 2 }).arguments).toEqual({ x: 1 });
+    expect(withMcpAppArguments({ a: 1 }, { y: 2 })).toEqual({ a: 1, arguments: { y: 2 } });
+    expect(withMcpAppArguments({}).arguments).toEqual({});
+  });
+
+  it("getMcpAppsSandboxUrl honours basePath and omits empty permissions", () => {
+    const prev = window.APP_DATA;
+    try {
+      (window as unknown as { APP_DATA: unknown }).APP_DATA = { basePath: "/app/" };
+      const url = getMcpAppsSandboxUrl({ permissions: {} });
+      expect(url.pathname).toBe("/app/sandbox_proxy.html");
+      expect(url.searchParams.has("permissions")).toBe(false);
+      (window as unknown as { APP_DATA: unknown }).APP_DATA = { basePath: "app" };
+      expect(getMcpAppsSandboxUrl().pathname).toBe("/app/sandbox_proxy.html");
+    } finally {
+      (window as unknown as { APP_DATA: unknown }).APP_DATA = prev;
+    }
+  });
+
+  it("extractTextFromContentBlocks ignores non-arrays and non-object/blank blocks", () => {
+    expect(extractTextFromContentBlocks("nope")).toBe("");
+    expect(
+      extractTextFromContentBlocks([null, 3, { type: "text", text: "  " }, { type: "text", text: "a" }]),
+    ).toBe("a");
+  });
+
+  it("formatMcpModelContext ignores non-serializable structured content", () => {
+    const circ: Record<string, unknown> = {};
+    circ.self = circ;
+    expect(formatMcpModelContext({ structuredContent: circ })).toBeNull();
+    expect(formatMcpModelContext(null)).toBeNull();
+  });
+
+  it("resolveCspAndPermissionsFromReadAndList fills only the missing half from list", () => {
+    expect(
+      resolveCspAndPermissionsFromReadAndList(
+        "ui://a",
+        { contents: [{ _meta: { ui: { permissions: { camera: {} } } } }] },
+        {
+          resources: [
+            { uri: "ui://a", _meta: { ui: { csp: { connectDomains: ["https://l"] }, permissions: { microphone: {} } } } },
+          ],
+        },
+      ),
+    ).toEqual({
+      csp: { connectDomains: ["https://l"] },
+      permissions: { camera: {} },
+    });
+    expect(
+      resolveCspAndPermissionsFromReadAndList("ui://a", {}, { resources: [{ uri: "ui://a", _meta: { ui: null } }] }),
+    ).toEqual({ csp: undefined, permissions: undefined });
+  });
+});

@@ -1,5 +1,5 @@
 import { Plus, X, ChevronDown, ChevronUp } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { Turn, ToolCall, ToolCallArg } from './eval-dataset-types';
 import { emptyToolCall, emptyTurn, normTurn } from './eval-dataset-utils';
@@ -16,6 +16,9 @@ interface MultiTurnFormProps {
 
 /** Form for editing a multi-turn test case with per-turn user message, expected response, keywords, and tool calls. */
 export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsChange, onDescriptionChange }: MultiTurnFormProps) {
+  const fieldId = useId();
+  const nameId = `${fieldId}-name`;
+  const descriptionId = `${fieldId}-description`;
   const safeTurns = turns.map(normTurn);
   const toolCallTotal = safeTurns.reduce((sum, t) => sum + (t.toolCallEnabled ? Math.max(1, t.expectedToolCalls.length) : 0), 0);
 
@@ -77,11 +80,12 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
     <div className="space-y-5">
       {/* Name */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={nameId} className="text-sm font-medium text-foreground">
           Test Case Name <span className="text-red-500">*</span>
         </label>
         <div className="flex items-center gap-3">
           <input
+            id={nameId}
             type="text"
             value={name}
             onChange={(e) => onNameChange(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
@@ -98,10 +102,11 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
 
       {/* Description */}
       <div className="space-y-1.5">
-        <label className="text-sm font-medium text-foreground">
+        <label htmlFor={descriptionId} className="text-sm font-medium text-foreground">
           Description <span className="text-red-500">*</span>
         </label>
         <input
+          id={descriptionId}
           type="text"
           value={description}
           onChange={(e) => onDescriptionChange(e.target.value)}
@@ -131,10 +136,11 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <label htmlFor={`${fieldId}-turn-${ti}-user-message`} className="text-xs font-medium text-foreground">
                 User says <span className="text-red-500">*</span>
               </label>
               <textarea
+                id={`${fieldId}-turn-${ti}-user-message`}
                 value={turn.userMessage}
                 onChange={(e) => updateTurn(ti, { userMessage: e.target.value })}
                 rows={2}
@@ -144,10 +150,11 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">
+              <label htmlFor={`${fieldId}-turn-${ti}-expected-response`} className="text-xs font-medium text-foreground">
                 Agent should respond <span className="text-red-500">*</span>
               </label>
               <textarea
+                id={`${fieldId}-turn-${ti}-expected-response`}
                 value={turn.expectedResponse}
                 onChange={(e) => updateTurn(ti, { expectedResponse: e.target.value })}
                 rows={2}
@@ -157,8 +164,9 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground">User intent</label>
+              <label htmlFor={`${fieldId}-turn-${ti}-intent`} className="text-xs font-medium text-foreground">User intent</label>
               <input
+                id={`${fieldId}-turn-${ti}-intent`}
                 type="text"
                 value={turn.expectedIntent}
                 onChange={(e) => updateTurn(ti, { expectedIntent: e.target.value })}
@@ -177,6 +185,7 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
             <div className="flex items-center gap-3 flex-wrap">
               <span className="text-xs text-muted-foreground">This turn expects a tool call <span className="text-muted-foreground/60">(Action)</span></span>
               <label className="relative inline-flex items-center cursor-pointer">
+                <span className="sr-only">This turn expects a tool call</span>
                 <input
                   type="checkbox"
                   checked={turn.toolCallEnabled}
@@ -212,7 +221,7 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
                     onChange={(e) => updateTurn(ti, { toolCallOrdered: e.target.checked })}
                     className="w-3.5 h-3.5 accent-primary cursor-pointer"
                   />
-                  Must be called in exact order
+                  {'Must be called in exact order'}
                   <span className="text-muted-foreground/60">(default: any order)</span>
                 </label>
                 {turn.expectedToolCalls.map((tc, ci) => (
@@ -236,39 +245,12 @@ export function MultiTurnForm({ name, turns, description, onNameChange, onTurnsC
                       placeholder="tool_name"
                       className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
-                    <div className="space-y-1">
-                      {tc.arguments.map((arg, ai) => (
-                        <div key={ai} className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={arg.key}
-                            onChange={(e) => updateArg(ti, ci, ai, { key: e.target.value })}
-                            placeholder="key"
-                            className="w-24 rounded border border-border bg-background px-2 py-1 text-xs font-mono focus:outline-none"
-                          />
-                          <span className="text-muted-foreground text-xs">:</span>
-                          <input
-                            type="text"
-                            value={arg.value}
-                            onChange={(e) => updateArg(ti, ci, ai, { value: e.target.value })}
-                            placeholder="value"
-                            className="flex-1 rounded border border-border bg-background px-2 py-1 text-xs font-mono focus:outline-none"
-                          />
-                          {tc.arguments.length > 1 && (
-                            <button type="button" onClick={() => removeArg(ti, ci, ai)} className="text-muted-foreground hover:text-red-500">
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => addArg(ti, ci)}
-                        className="text-xs text-primary hover:underline flex items-center gap-0.5 mt-1"
-                      >
-                        <Plus className="w-3 h-3" /> arg
-                      </button>
-                    </div>
+                    <ToolCallArgs
+                      args={tc.arguments}
+                      onUpdate={(ai, patch) => updateArg(ti, ci, ai, patch)}
+                      onRemove={(ai) => removeArg(ti, ci, ai)}
+                      onAdd={() => addArg(ti, ci)}
+                    />
                   </div>
                 ))}
                 <button
@@ -364,6 +346,52 @@ function TurnKeywords({ keywords, onChange }: { keywords: string[]; onChange: (k
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+interface ToolCallArgsProps {
+  args: ToolCallArg[];
+  onUpdate: (ai: number, patch: Partial<ToolCallArg>) => void;
+  onRemove: (ai: number) => void;
+  onAdd: () => void;
+}
+
+/** Key/value argument rows for a single expected tool call, with add/remove controls. */
+function ToolCallArgs({ args, onUpdate, onRemove, onAdd }: ToolCallArgsProps) {
+  return (
+    <div className="space-y-1">
+      {args.map((arg, ai) => (
+        <div key={ai} className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={arg.key}
+            onChange={(e) => onUpdate(ai, { key: e.target.value })}
+            placeholder="key"
+            className="w-24 rounded border border-border bg-background px-2 py-1 text-xs font-mono focus:outline-none"
+          />
+          <span className="text-muted-foreground text-xs">:</span>
+          <input
+            type="text"
+            value={arg.value}
+            onChange={(e) => onUpdate(ai, { value: e.target.value })}
+            placeholder="value"
+            className="flex-1 rounded border border-border bg-background px-2 py-1 text-xs font-mono focus:outline-none"
+          />
+          {args.length > 1 && (
+            <button type="button" onClick={() => onRemove(ai)} className="text-muted-foreground hover:text-red-500">
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={onAdd}
+        className="text-xs text-primary hover:underline flex items-center gap-0.5 mt-1"
+      >
+        <Plus className="w-3 h-3" /> arg
+      </button>
     </div>
   );
 }

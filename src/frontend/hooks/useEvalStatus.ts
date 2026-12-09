@@ -57,6 +57,29 @@ const INITIAL: EvalState = {
   createdAt: null,
 };
 
+function numberOr<T>(value: unknown, fallback: T): number | T {
+  return typeof value === 'number' ? value : fallback;
+}
+
+function stringOr<T>(value: unknown, fallback: T): string | T {
+  return typeof value === 'string' ? value : fallback;
+}
+
+/** Maps the raw /evals/status response body to an EvalState. */
+function parseEvalState(data: Record<string, unknown>): EvalState {
+  return {
+    status: (data.eval_status as EvalStatusValue) ?? 'unknown',
+    message: stringOr(data.message, ''),
+    score: numberOr(data.eval_score, null),
+    pass: numberOr(data.pass, 0),
+    fail: numberOr(data.fail, 0),
+    error: numberOr(data.error, 0),
+    configHash: stringOr(data.config_hash, ''),
+    lastChecked: new Date(),
+    createdAt: stringOr(data.created_at, null),
+  };
+}
+
 export interface UseEvalStatusResult {
   state: EvalState;
   refresh: () => void;
@@ -78,19 +101,9 @@ export function useEvalStatus(): UseEvalStatusResult {
       if (!res.ok) return;
       const data = (await res.json()) as Record<string, unknown>;
       if (mounted.current) {
-        const newStatus = (data.eval_status as EvalStatusValue) ?? 'unknown';
-        statusRef.current = newStatus;
-        setState({
-          status: newStatus,
-          message: typeof data.message === 'string' ? data.message : '',
-          score: typeof data.eval_score === 'number' ? data.eval_score : null,
-          pass: typeof data.pass === 'number' ? data.pass : 0,
-          fail: typeof data.fail === 'number' ? data.fail : 0,
-          error: typeof data.error === 'number' ? data.error : 0,
-          configHash: typeof data.config_hash === 'string' ? data.config_hash : '',
-          lastChecked: new Date(),
-          createdAt: typeof data.created_at === 'string' ? data.created_at : null,
-        });
+        const next = parseEvalState(data);
+        statusRef.current = next.status;
+        setState(next);
       }
     } catch {
       // network error — keep existing state

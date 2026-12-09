@@ -9,7 +9,7 @@ export function getRedisClient(): Redis | null {
   const host = process.env.REDIS_HOST;
   if (!host) return null;
 
-  const port = parseInt(process.env.REDIS_PORT || '6379', 10);
+  const port = Number.parseInt(process.env.REDIS_PORT || '6379', 10);
   const password = process.env.REDIS_PASSWORD || undefined;
   const tls = process.env.REDIS_TLS === 'true' ? {} : undefined;
 

@@ -288,9 +288,9 @@ function isValidUrl(urlString: string): boolean {
   }
 }
 
-function validateConfig(config: UISettings): void {
-  const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
+const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
 
+function validateBranding(config: UISettings): void {
   // Branding validation
   if (!config.branding.title || config.branding.title.trim() === "") {
     throw new Error("Config validation error: branding.title is required");
@@ -298,7 +298,7 @@ function validateConfig(config: UISettings): void {
 
   // Color validation
   const validateColor = (path: string, value: string) => {
-    if (!hexColorRegex.test(value)) {
+    if (!HEX_COLOR_REGEX.test(value)) {
       throw new Error(
         `Config validation error: ${path} must be a valid hex color (got '${value}')`,
       );
@@ -313,7 +313,9 @@ function validateConfig(config: UISettings): void {
   validateColor("branding.colors.dark.accent", config.branding.colors.dark.accent);
   validateColor("branding.colors.dark.background", config.branding.colors.dark.background);
   validateColor("branding.colors.dark.foreground", config.branding.colors.dark.foreground);
+}
 
+function validateFeatures(config: UISettings): void {
   // Feature flags type validation
   if (typeof config.features.debug_mode_default !== "boolean") {
     throw new Error("Config validation error: features.debug_mode_default must be boolean");
@@ -324,7 +326,9 @@ function validateConfig(config: UISettings): void {
   if (typeof config.features.mcp_apps_enabled !== "boolean") {
     throw new Error("Config validation error: features.mcp_apps_enabled must be boolean");
   }
+}
 
+function validateAgent(config: UISettings): void {
   // Agent config validation
   if (config.agent.endpoint && !isValidUrl(config.agent.endpoint)) {
     throw new Error(
@@ -337,7 +341,9 @@ function validateConfig(config: UISettings): void {
   if (typeof config.agent.streaming !== "boolean") {
     throw new Error("Config validation error: agent.streaming must be boolean");
   }
+}
 
+function validateAuth(config: UISettings): void {
   // Auth config validation
   if (config.auth.enabled) {
     if (config.auth.sso_issuer_host && !isValidUrl(config.auth.sso_issuer_host)) {
@@ -351,7 +357,9 @@ function validateConfig(config: UISettings): void {
       );
     }
   }
+}
 
+function validateSecurity(config: UISettings): void {
   // Security config validation
   if (config.security.rate_limit.enabled) {
     if (typeof config.security.rate_limit.max !== "number" || config.security.rate_limit.max <= 0) {
@@ -364,12 +372,16 @@ function validateConfig(config: UISettings): void {
   if (typeof config.security.session.max_age_days !== "number" || config.security.session.max_age_days <= 0) {
     throw new Error("Config validation error: security.session.max_age_days must be a positive number");
   }
+}
 
+function validateServer(config: UISettings): void {
   // Server config validation
   if (typeof config.server.port !== "number" || config.server.port <= 0 || config.server.port > 65535) {
     throw new Error("Config validation error: server.port must be between 1 and 65535");
   }
+}
 
+function validateQuickPrompts(config: UISettings): void {
   if (!Array.isArray(config.quick_prompts)) {
     throw new Error("Config validation error: quick_prompts must be a list of strings");
   }
@@ -382,7 +394,17 @@ function validateConfig(config: UISettings): void {
   });
 }
 
-function applyEnvOverrides(config: UISettings): void {
+function validateConfig(config: UISettings): void {
+  validateBranding(config);
+  validateFeatures(config);
+  validateAgent(config);
+  validateAuth(config);
+  validateSecurity(config);
+  validateServer(config);
+  validateQuickPrompts(config);
+}
+
+function applyBrandingOverrides(config: UISettings): void {
   // Branding overrides
   if (process.env.BRANDING_TITLE) {
     config.branding.title = process.env.BRANDING_TITLE;
@@ -406,7 +428,9 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.BRANDING_ACCENT_DARK) config.branding.colors.dark.accent = process.env.BRANDING_ACCENT_DARK;
   if (process.env.BRANDING_BG_DARK) config.branding.colors.dark.background = process.env.BRANDING_BG_DARK;
   if (process.env.BRANDING_FG_DARK) config.branding.colors.dark.foreground = process.env.BRANDING_FG_DARK;
+}
 
+function applyFeatureOverrides(config: UISettings): void {
   // Feature overrides — support both new FEATURE_AUTH_ENABLED and legacy AUTH_ENABLED
   if (process.env.FEATURE_AUTH_ENABLED !== undefined) {
     config.features.auth_enabled = process.env.FEATURE_AUTH_ENABLED === "true";
@@ -422,6 +446,9 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.FEATURE_MCP_APPS_ENABLED !== undefined) {
     config.features.mcp_apps_enabled = process.env.FEATURE_MCP_APPS_ENABLED === "true";
   }
+}
+
+function applyAgentOverrides(config: UISettings): void {
   // Agent overrides
   if (process.env.AGENT_ENDPOINT) {
     config.agent.endpoint = process.env.AGENT_ENDPOINT;
@@ -432,7 +459,9 @@ function applyEnvOverrides(config: UISettings): void {
       config.agent.timeout_ms = timeout;
     }
   }
+}
 
+function applyAuthOverrides(config: UISettings): void {
   // Auth overrides - ALL SSO config comes from environment variables (never from YAML)
   // These are injected by agent-engine during deployment
   if (process.env.SSO_CLIENT_ID) {
@@ -447,7 +476,9 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.SSO_CALLBACK_URL) {
     config.auth.sso_callback_url = process.env.SSO_CALLBACK_URL;
   }
+}
 
+function applySessionOverrides(config: UISettings): void {
   // Security overrides - Session
   if (process.env.SESSION_SECURE_COOKIE !== undefined) {
     config.security.session.secure_cookie = process.env.SESSION_SECURE_COOKIE === 'true';
@@ -464,7 +495,9 @@ function applyEnvOverrides(config: UISettings): void {
       config.security.session.same_site = sameSite as 'strict' | 'lax' | 'none';
     }
   }
-  
+}
+
+function applyPlatformOpaOverrides(config: UISettings): void {
   // Platform OPA overrides
   if (process.env.PLATFORM_OPA_ENABLED !== undefined) {
     config.platform.opa.enabled = process.env.PLATFORM_OPA_ENABLED === "true";
@@ -481,7 +514,9 @@ function applyEnvOverrides(config: UISettings): void {
       config.security.session.max_age_days = days;
     }
   }
+}
 
+function applyCspOverrides(config: UISettings): void {
   // Security overrides - CSP (for emergency rollback)
   if (process.env.CSP_SCRIPT_SRC) {
     config.security.helmet.csp.script_src = process.env.CSP_SCRIPT_SRC.split(' ');
@@ -492,7 +527,9 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.CSP_FRAME_SRC) {
     config.security.helmet.csp.frame_src = process.env.CSP_FRAME_SRC.split(' ');
   }
+}
 
+function applyRateLimitOverrides(config: UISettings): void {
   // Security overrides - Rate limit
   if (process.env.RATE_LIMIT_MAX) {
     const max = Number.parseInt(process.env.RATE_LIMIT_MAX, 10);
@@ -509,7 +546,9 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.SECURITY_RATE_LIMIT_WINDOW) {
     config.security.rate_limit.window = process.env.SECURITY_RATE_LIMIT_WINDOW;
   }
+}
 
+function applyServerOverrides(config: UISettings): void {
   // Server overrides
   if (process.env.PORT) {
     const port = Number.parseInt(process.env.PORT, 10);
@@ -522,6 +561,18 @@ function applyEnvOverrides(config: UISettings): void {
   if (process.env.LOG_LEVEL) {
     config.logging.level = process.env.LOG_LEVEL;
   }
+}
+
+function applyEnvOverrides(config: UISettings): void {
+  applyBrandingOverrides(config);
+  applyFeatureOverrides(config);
+  applyAgentOverrides(config);
+  applyAuthOverrides(config);
+  applySessionOverrides(config);
+  applyPlatformOpaOverrides(config);
+  applyCspOverrides(config);
+  applyRateLimitOverrides(config);
+  applyServerOverrides(config);
 }
 
 let _settings: UISettings | undefined;

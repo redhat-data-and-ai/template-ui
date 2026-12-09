@@ -147,6 +147,7 @@ export function ConversationDetailTable({
             <span className="text-xs text-muted-foreground">Filter by tag:</span>
             {['all', ...availableTags].map((tag) => (
               <button
+                type="button"
                 key={tag}
                 onClick={() => onTagChange?.(tag)}
                 className={`text-xs font-medium px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
@@ -180,6 +181,7 @@ export function ConversationDetailTable({
             return (
               <div key={conv} className="rounded-lg border border-border overflow-hidden">
                 <button
+                  type="button"
                   onClick={() => setExpanded((prev) => ({ ...prev, [conv]: !isOpen }))}
                   className="w-full flex items-center justify-between px-3 py-2.5 bg-secondary/30 hover:bg-secondary/50 text-left cursor-pointer"
                 >

@@ -23,10 +23,8 @@ interface ToolCallEntry {
   resultKind?: string;
 }
 
-function extractEntries(messages: Message[]): ToolCallEntry[] {
-  const entries: ToolCallEntry[] = [];
+function buildResultMap(messages: Message[]): Map<string, string> {
   const resultMap = new Map<string, string>();
-
   for (const msg of messages) {
     if (msg.type === 'tool' && (msg as any).tool_call_id) {
       const content = typeof (msg as any).content === 'string'
@@ -35,6 +33,30 @@ function extractEntries(messages: Message[]): ToolCallEntry[] {
       resultMap.set((msg as any).tool_call_id, content);
     }
   }
+  return resultMap;
+}
+
+function previewOf(result: string | undefined): string | undefined {
+  if (!result) return undefined;
+  return result.substring(0, 80) + (result.length > 80 ? '...' : '');
+}
+
+function buildEntry(tc: any, resultMap: Map<string, string>, index: number): ToolCallEntry {
+  const result = resultMap.get(tc.id) ?? (tc.content != null ? String(tc.content) : undefined);
+  const subAgent = isSubAgentToolCall(tc);
+  return {
+    id: tc.id ?? `tc-${index}`,
+    name: subAgent ? extractSubAgentName(tc) : tc.name,
+    isSubAgent: subAgent,
+    hasResult: result !== undefined,
+    resultPreview: previewOf(result),
+    resultKind: result ? detectArtifactKind(result) : undefined,
+  };
+}
+
+function extractEntries(messages: Message[]): ToolCallEntry[] {
+  const entries: ToolCallEntry[] = [];
+  const resultMap = buildResultMap(messages);
 
   for (const msg of messages) {
     if (msg.type !== 'ai') continue;
@@ -43,16 +65,7 @@ function extractEntries(messages: Message[]): ToolCallEntry[] {
 
     for (const tc of toolCalls) {
       if (tc.name === 'write_todos') continue;
-      const result = resultMap.get(tc.id) ?? (tc.content != null ? String(tc.content) : undefined);
-      const subAgent = isSubAgentToolCall(tc);
-      entries.push({
-        id: tc.id ?? `tc-${entries.length}`,
-        name: subAgent ? extractSubAgentName(tc) : tc.name,
-        isSubAgent: subAgent,
-        hasResult: result !== undefined,
-        resultPreview: result ? result.substring(0, 80) + (result.length > 80 ? '...' : '') : undefined,
-        resultKind: result ? detectArtifactKind(result) : undefined,
-      });
+      entries.push(buildEntry(tc, resultMap, entries.length));
     }
   }
 

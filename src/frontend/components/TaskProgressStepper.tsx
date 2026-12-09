@@ -15,15 +15,29 @@ interface DerivedStep {
   isSubAgent: boolean;
 }
 
-function deriveSteps(messages: Message[]): DerivedStep[] {
-  const steps: DerivedStep[] = [];
+function collectCompletedToolCallIds(messages: Message[]): Set<string> {
   const completedToolCallIds = new Set<string>();
-
   for (const msg of messages) {
     if (msg.type === 'tool' && (msg as any).tool_call_id) {
       completedToolCallIds.add((msg as any).tool_call_id);
     }
   }
+  return completedToolCallIds;
+}
+
+function toStep(tc: any, completedToolCallIds: Set<string>, index: number): DerivedStep {
+  const subAgent = isSubAgentToolCall(tc);
+  return {
+    id: tc.id ?? `step-${index}`,
+    name: subAgent ? extractSubAgentName(tc) : tc.name,
+    status: completedToolCallIds.has(tc.id) || tc.content != null ? 'complete' : 'running',
+    isSubAgent: subAgent,
+  };
+}
+
+function deriveSteps(messages: Message[]): DerivedStep[] {
+  const steps: DerivedStep[] = [];
+  const completedToolCallIds = collectCompletedToolCallIds(messages);
 
   for (const msg of messages) {
     if (msg.type !== 'ai') continue;
@@ -32,13 +46,7 @@ function deriveSteps(messages: Message[]): DerivedStep[] {
 
     for (const tc of toolCalls) {
       if (tc.name === 'write_todos') continue;
-      const subAgent = isSubAgentToolCall(tc);
-      steps.push({
-        id: tc.id ?? `step-${steps.length}`,
-        name: subAgent ? extractSubAgentName(tc) : tc.name,
-        status: completedToolCallIds.has(tc.id) || tc.content != null ? 'complete' : 'running',
-        isSubAgent: subAgent,
-      });
+      steps.push(toStep(tc, completedToolCallIds, steps.length));
     }
   }
 

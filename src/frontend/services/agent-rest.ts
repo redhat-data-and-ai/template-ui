@@ -96,50 +96,68 @@ function extractMcpAppFromToolMessage(
   return undefined;
 }
 
+type ToolResultMessage = Message & {
+  mcpApp?: Record<string, unknown>;
+  artifact?: unknown;
+};
+
+function mergeToolResult(
+  tc: NonNullable<AIMessage['tool_calls']>[number],
+  message: Message,
+  toolMsg: ToolResultMessage,
+  mcpApp: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {
+    ...tc,
+    content: normalizeContent(message.content),
+    status: (message as { status?: unknown }).status,
+  };
+  if (toolMsg.artifact !== undefined) {
+    merged.artifact = toolMsg.artifact;
+  }
+  if (mcpApp) {
+    merged.mcpApp = withMcpAppArguments(
+      mcpApp,
+      (tc as { args?: Record<string, unknown> }).args,
+    );
+  }
+  return merged;
+}
+
+/** Returns the AI message with the matching tool call merged with the tool result, or null if no match. */
+function attachToolResult(aiMsg: AIMessage, message: Message, toolCallId: string | undefined): Message | null {
+  if (!Array.isArray(aiMsg.tool_calls) || aiMsg.tool_calls.length === 0 || !toolCallId) return null;
+  const idx = aiMsg.tool_calls.findIndex((tc) => tc.id === toolCallId);
+  if (idx === -1) return null;
+  const toolMsg = message as ToolResultMessage;
+  const mcpApp = extractMcpAppFromToolMessage(toolMsg);
+  const updated = aiMsg.tool_calls.map((tc, j) => {
+    if (j !== idx) return { ...tc };
+    return mergeToolResult(tc, message, toolMsg, mcpApp);
+  });
+  return { ...aiMsg, tool_calls: updated } as any;
+}
+
 function combineToolCallandResult(messages: Message[]) {
   const newMessages: Message[] = [];
   messages.forEach((message) => {
     if (message.type !== 'tool') {
       newMessages.push({ ...message });
-    } else {
-      const toolCallId = message.tool_call_id;
-      for (let i = 0; i < newMessages.length; i++) {
-        if (newMessages[i].type === 'ai') {
-          const aiMsg = newMessages[i] as AIMessage;
-          if (Array.isArray(aiMsg.tool_calls) && aiMsg.tool_calls.length > 0 && toolCallId) {
-            const idx = aiMsg.tool_calls.findIndex((tc) => tc.id === toolCallId);
-            if (idx !== -1) {
-              const toolMsg = message as Message & {
-                mcpApp?: Record<string, unknown>;
-                artifact?: unknown;
-              };
-              const mcpApp = extractMcpAppFromToolMessage(toolMsg);
-              const updated = aiMsg.tool_calls.map((tc, j) => {
-                if (j !== idx) return { ...tc };
-                const merged: Record<string, unknown> = {
-                  ...tc,
-                  content: normalizeContent(message.content),
-                  status: message.status,
-                };
-                if (toolMsg.artifact !== undefined) {
-                  merged.artifact = toolMsg.artifact;
-                }
-                if (mcpApp) {
-                  merged.mcpApp = withMcpAppArguments(
-                    mcpApp,
-                    (tc as { args?: Record<string, unknown> }).args,
-                  );
-                }
-                return merged;
-              });
-              newMessages[i] = { ...aiMsg, tool_calls: updated } as any;
-            }
-          }
-        }
-      }
+      return;
+    }
+    const toolCallId = message.tool_call_id;
+    for (let i = 0; i < newMessages.length; i++) {
+      if (newMessages[i].type !== 'ai') continue;
+      const merged = attachToolResult(newMessages[i] as AIMessage, message, toolCallId);
+      if (merged) newMessages[i] = merged;
     }
   });
   return newMessages;
+}
+
+/** Strip CR/LF so server-supplied text cannot forge extra log lines. */
+function sanitizeForLog(value: string): string {
+  return value.split(/[\r\n]+/).join(' ');
 }
 
 function getAuthHeaders(includeContentType = true): Record<string, string> {
@@ -238,7 +256,7 @@ async function fetchThreadStateRaw(threadId: string, fresh = false): Promise<Rec
       catch {
         // Non-JSON error response
       }
-      console.warn('[agent-rest] fetchThreadStateRaw error:', errorDetail);
+      console.warn('[agent-rest] fetchThreadStateRaw error:', sanitizeForLog(errorDetail));
       const err: Error & { status?: number } = new Error(errorDetail);
       err.status = resp.status;
       throw err;

@@ -80,10 +80,16 @@ export function useInterruptApprovals(
   });
 }
 
+/** Default Array#sort order (UTF-16 code units), made explicit. */
+function compareCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, item) => {
     if (item && typeof item === 'object' && !Array.isArray(item)) {
-      return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+      return Object.fromEntries(Object.keys(item).sort(compareCodeUnits).map(key => [key, item[key]]));
     }
     return item;
   });

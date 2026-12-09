@@ -83,6 +83,7 @@ export function MemoryList() {
                   {memory.content}
                 </p>
                 <button
+                  type="button"
                   onClick={() => dispatch(deleteMemory(memory.id))}
                   className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive shrink-0"
                   aria-label="Delete memory"

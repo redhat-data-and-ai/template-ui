@@ -242,3 +242,61 @@ it('preserves IDs for each interrupt in a multi-interrupt stream', () => {
   const events = processor.feed(['a','b'].map((id,chunk_id) => `data: ${JSON.stringify({type:'interrupt',content:{id,value:`Approve ${id}`,resumable:true},chunk_id})}\n\n`).join(''));
   expect(events.map(event => event.kind === 'chunk' && event.data.type === 'interrupt' ? event.data.content.id : null)).toEqual(['a','b']);
 });
+
+describe('SSEProcessor edge cases', () => {
+  const data = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`;
+
+  it('parses draft_discard with a numeric chunk id and rejects it without one', () => {
+    const proc = new SSEProcessor();
+    expect(proc.feed(data({ type: 'draft_discard', chunk_id: 4 }))).toEqual([
+      { kind: 'chunk', data: { type: 'draft_discard', chunk_id: 4 } },
+    ]);
+    expect(proc.feed(data({ type: 'draft_discard' }))).toEqual([
+      { kind: 'error', message: 'Malformed SSE chunk: invalid message shape' },
+    ]);
+  });
+
+  it.each([
+    [{ type: 'token', content: 'x' }, 'missing chunk id'],
+    [{ type: 'token', content: 5, chunk_id: 1 }, 'non-string token content'],
+    [{ type: 'message', content: 'str', chunk_id: 1 }, 'non-object message content'],
+    [{ type: 'message', content: null, chunk_id: 1 }, 'null message content'],
+    [{ type: 'interrupt', content: 'str', chunk_id: 1 }, 'non-object interrupt content'],
+    [[1, 2], 'array payload'],
+  ])('reports a malformed chunk for %j (%s)', (payload) => {
+    expect(new SSEProcessor().feed(data(payload))).toEqual([
+      { kind: 'error', message: 'Malformed SSE chunk: invalid message shape' },
+    ]);
+  });
+
+  it('forwards an agent error message, defaulting when none is given', () => {
+    const proc = new SSEProcessor();
+    expect(proc.feed(data({ type: 'error', message: 'quota exceeded' }))).toEqual([
+      { kind: 'error', message: 'quota exceeded' },
+    ]);
+    expect(proc.feed(data({ type: 'error' }))).toEqual([
+      { kind: 'error', message: 'Agent stream error' },
+    ]);
+  });
+
+  it('defaults unknown mcp_status fields', () => {
+    expect(new SSEProcessor().feed(data({ type: 'mcp_status', tool: 1 }))).toEqual([
+      { kind: 'mcp_status', data: { tool: 'unknown', status: 'unknown' } },
+    ]);
+  });
+
+  it('ignores metadata with a non-object content and treats it as malformed', () => {
+    expect(new SSEProcessor().feed(data({ type: 'metadata', content: 'x' }))).toEqual([
+      { kind: 'error', message: 'Malformed SSE chunk: invalid message shape' },
+    ]);
+  });
+
+  it('joins multi-line data fields, accepts bare DONE and skips blocks without data', () => {
+    const proc = new SSEProcessor();
+    const events = proc.feed('event: ping\n\ndata:{"type":"token",\ndata: "content":"a","chunk_id":1}\n\ndata: DONE\n\n');
+    expect(events).toEqual([
+      { kind: 'chunk', data: { type: 'token', content: 'a', chunk_id: 1, message_id: undefined, part: undefined, replace: undefined } },
+      { kind: 'done' },
+    ]);
+  });
+});

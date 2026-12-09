@@ -14,11 +14,18 @@ export function scopedStorageKey(base: string): string {
   return scope ? `${base}:${scope}` : base;
 }
 
+/** Equivalent to `value.replace(/\/+$/, '')` without regex backtracking. */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 function normalizeBasePath(value: string | undefined): string {
   const trimmed = (value || '').trim();
   if (!trimmed || trimmed === '/') return '/';
   const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-  return normalized.replace(/\/+$/, '') || '/';
+  return trimTrailingSlashes(normalized) || '/';
 }
 
 function normalizeSuffix(path: string): string {
@@ -42,7 +49,7 @@ export function buildAppPath(path: string): string {
 export function getAgentApiBaseUrl(): string {
   const apiUrl = globalThis.window?.APP_DATA?.apiUrl;
   if (typeof apiUrl === 'string' && apiUrl.trim() !== '') {
-    return apiUrl.replace(/\/+$/, '');
+    return trimTrailingSlashes(apiUrl);
   }
   return buildAppPath('/api/proxy/agent');
 }

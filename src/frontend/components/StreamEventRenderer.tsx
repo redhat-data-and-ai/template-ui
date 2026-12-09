@@ -124,6 +124,7 @@ export function StreamEventRenderer({ events, isLoading }: StreamEventRendererPr
             return (
             <div key={toolCallId} className="bg-blue-900/20 border border-blue-700/30 rounded-lg overflow-hidden">
             <button
+              type="button"
               onClick={() => toggleExpand(toolCallId)}
               className="w-full flex items-center justify-between p-4 hover:bg-blue-800/20 transition-colors"
             >
@@ -159,6 +160,7 @@ export function StreamEventRenderer({ events, isLoading }: StreamEventRendererPr
         return (
           <div key={event.id} className="bg-green-900/20 border border-green-700/30 rounded-lg overflow-hidden ml-6">
             <button
+              type="button"
               onClick={() => toggleExpand(event.id)}
               className="w-full flex items-center justify-between p-3 hover:bg-green-800/20 transition-colors"
             >

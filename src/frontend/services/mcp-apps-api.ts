@@ -64,7 +64,7 @@ async function postMcpAppsJson<T>(
   const isRead = operation !== 'tools/call';
   const serverReads = pendingReads.get(server);
   const pending = isRead ? serverReads?.get(key) : undefined;
-  if (pending) return pending as Promise<T>;
+  if (pending !== undefined) return pending as Promise<T>;
 
   const retryAt = cooldowns.get(server);
   if (retryAt !== undefined) {

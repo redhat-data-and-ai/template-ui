@@ -12,6 +12,28 @@ interface MetricTrendCardProps {
   latestOverallAt?: string;
 }
 
+/**
+ * Whether the latest metric point belongs to the latest overall run.
+ * Allows 60 s tolerance for clock skew between agent and Postgres.
+ */
+function isFromLatestRun(latest: MetricTrendPoint | undefined, latestOverallAt: string | undefined): boolean {
+  if (!latestOverallAt || !latest?.completed_at) return true; // no reference — show anyway
+  const latestMetricMs = new Date(latest.completed_at).getTime();
+  const latestOverallMs = new Date(latestOverallAt).getTime();
+  return Math.abs(latestMetricMs - latestOverallMs) <= 60_000;
+}
+
+function toPct(rate: number | null | undefined): number | null {
+  return rate == null ? null : Math.round(rate * 100);
+}
+
+function scoreClass(pct: number | null): string {
+  if (pct == null) return 'text-muted-foreground';
+  if (pct >= 70) return 'text-emerald-600 dark:text-emerald-400';
+  if (pct < 50) return 'text-red-600 dark:text-red-400';
+  return 'text-amber-600 dark:text-amber-400';
+}
+
 /** Card showing a metric's current pass rate, point delta, and a sparkline of historical values. */
 export function MetricTrendCard({ metricKey, points, color, latestOverallAt }: MetricTrendCardProps) {
   const sorted = [...points].sort(
@@ -22,28 +44,11 @@ export function MetricTrendCard({ metricKey, points, color, latestOverallAt }: M
   const prev = sorted.length >= 2 ? sorted[sorted.length - 2] : null;
 
   // Only show current value if this metric appeared in the latest run.
-  // Allow 60 s tolerance for clock skew between agent and Postgres.
-  const isFromLatestRun = (() => {
-    if (!latestOverallAt || !latest?.completed_at) return true; // no reference — show anyway
-    const latestMetricMs = new Date(latest.completed_at).getTime();
-    const latestOverallMs = new Date(latestOverallAt).getTime();
-    return Math.abs(latestMetricMs - latestOverallMs) <= 60_000;
-  })();
-
-  const rate = isFromLatestRun ? latest?.pass_rate : null;
-  const pct = rate != null ? Math.round(rate * 100) : null;
-  const prevPct = prev?.pass_rate != null ? Math.round(prev.pass_rate * 100) : null;
+  const rate = isFromLatestRun(latest, latestOverallAt) ? latest?.pass_rate : null;
+  const pct = toPct(rate);
+  const prevPct = toPct(prev?.pass_rate);
   const delta = pct != null && prevPct != null ? pct - prevPct : null;
-
-  const isGood = pct != null && pct >= 70;
-  const isBad = pct != null && pct < 50;
-  const scoreCls = pct == null
-    ? 'text-muted-foreground'
-    : isGood
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : isBad
-        ? 'text-red-600 dark:text-red-400'
-        : 'text-amber-600 dark:text-amber-400';
+  const scoreCls = scoreClass(pct);
 
   const sparkData = sorted
     .map((p) => p.pass_rate)

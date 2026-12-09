@@ -101,6 +101,30 @@ function stripThinkingFromPlainText(text: string): { thinking: string; display: 
   };
 }
 
+function isThinkingBlock(b: unknown): b is { type: string; text?: string; reasoning?: string } {
+  return Boolean(
+    b &&
+    typeof b === 'object' &&
+    'type' in b &&
+    (b as { type: string }).type === 'thinking',
+  );
+}
+
+function thinkingBlockText(block: { type: string; text?: string; reasoning?: string }): string {
+  if (typeof block.text === 'string') return block.text;
+  if (typeof block.reasoning === 'string') return block.reasoning;
+  return JSON.stringify(block);
+}
+
+function textOfContentBlock(b: unknown): string {
+  if (typeof b === 'string') return b;
+  if (b && typeof b === 'object' && 'type' in b && 'text' in b) {
+    const block = b as { type: string; text: string };
+    if (block.type === 'text' && typeof block.text === 'string') return block.text;
+  }
+  return '';
+}
+
 function partitionMessageContent(content: unknown): { thinkingText: string; markdownForDisplay: string } {
   if (typeof content === 'string') {
     const { thinking, display } = stripThinkingFromPlainText(content);
@@ -110,34 +134,13 @@ function partitionMessageContent(content: unknown): { thinkingText: string; mark
     const thinkingFromBlocks: string[] = [];
     const restBlocks: unknown[] = [];
     for (const b of content) {
-      if (
-        b &&
-        typeof b === 'object' &&
-        'type' in b &&
-        (b as { type: string }).type === 'thinking'
-      ) {
-        const block = b as { type: string; text?: string; reasoning?: string };
-        const piece =
-          typeof block.text === 'string'
-            ? block.text
-            : typeof block.reasoning === 'string'
-              ? block.reasoning
-              : JSON.stringify(block);
-        thinkingFromBlocks.push(piece);
+      if (isThinkingBlock(b)) {
+        thinkingFromBlocks.push(thinkingBlockText(b));
         continue;
       }
       restBlocks.push(b);
     }
-    const restJoined = restBlocks
-      .map((b: unknown) => {
-        if (typeof b === 'string') return b;
-        if (b && typeof b === 'object' && 'type' in b && 'text' in b) {
-          const block = b as { type: string; text: string };
-          if (block.type === 'text' && typeof block.text === 'string') return block.text;
-        }
-        return '';
-      })
-      .join('');
+    const restJoined = restBlocks.map(textOfContentBlock).join('');
     const { thinking: thinkingInText, display: afterTags } = stripThinkingFromPlainText(restJoined);
     const thinkingText = [thinkingFromBlocks.join('\n\n'), thinkingInText].filter(Boolean).join('\n\n');
     return { thinkingText, markdownForDisplay: afterTags };
@@ -612,13 +615,40 @@ function messagePieces(message: Message): Array<
   return pieces;
 }
 
-/** Sentence stays outside. Later thoughts and tool calls stay in one block, in arrival order. */
-export function buildTurnSegments(messages: Message[]): TurnSegment[] {
-  const pieces: Array<
-    | { kind: 'thinking'; text: string }
-    | { kind: 'text'; text: string }
-    | { kind: 'tools'; tools: TurnToolCall[] }
-  > = [];
+type TurnPiece =
+  | { kind: 'thinking'; text: string }
+  | { kind: 'text'; text: string }
+  | { kind: 'tools'; tools: TurnToolCall[] };
+
+/**
+ * Drop tool calls already seen in an earlier message: the newer copy replaces the
+ * earlier one in place. Returns the calls that are new to this turn.
+ */
+function dedupeTurnTools(
+  pieceTools: TurnToolCall[],
+  toolListById: Map<string, TurnToolCall[]>,
+  toolIndexById: Map<string, number>,
+): TurnToolCall[] {
+  const tools: TurnToolCall[] = [];
+  for (const tool of pieceTools) {
+    if (!tool.id) {
+      tools.push(tool);
+      continue;
+    }
+    const previous = toolListById.get(tool.id);
+    if (previous) {
+      previous[toolIndexById.get(tool.id) ?? 0] = tool;
+      continue;
+    }
+    toolListById.set(tool.id, tools);
+    toolIndexById.set(tool.id, tools.length);
+    tools.push(tool);
+  }
+  return tools;
+}
+
+function collectTurnPieces(messages: Message[]): TurnPiece[] {
+  const pieces: TurnPiece[] = [];
   const toolListById = new Map<string, TurnToolCall[]>();
   const toolIndexById = new Map<string, number>();
   for (const message of messages) {
@@ -628,24 +658,16 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
         pieces.push(piece);
         continue;
       }
-      const tools: TurnToolCall[] = [];
-      for (const tool of piece.tools) {
-        if (!tool.id) {
-          tools.push(tool);
-          continue;
-        }
-        const previous = toolListById.get(tool.id);
-        if (previous) {
-          previous[toolIndexById.get(tool.id) ?? 0] = tool;
-          continue;
-        }
-        toolListById.set(tool.id, tools);
-        toolIndexById.set(tool.id, tools.length);
-        tools.push(tool);
-      }
+      const tools = dedupeTurnTools(piece.tools, toolListById, toolIndexById);
       if (tools.length > 0) pieces.push({ kind: 'tools', tools });
     }
   }
+  return pieces;
+}
+
+/** Sentence stays outside. Later thoughts and tool calls stay in one block, in arrival order. */
+export function buildTurnSegments(messages: Message[]): TurnSegment[] {
+  const pieces = collectTurnPieces(messages);
   const segments: TurnSegment[] = [];
   let pending: TurnThoughtItem[] | null = null;
   const flush = () => {
@@ -664,6 +686,41 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
   }
   flush();
   return segments;
+}
+
+type TurnToolVisitor = (call: TurnToolCall, segmentIndex: number, itemIndex: number, toolIndex: number) => void;
+
+/** Visit every tool call inside thought segments, in render order. */
+function forEachTurnToolCall(segments: TurnSegment[], visit: TurnToolVisitor): void {
+  segments.forEach((segment, segmentIndex) => {
+    if (segment.type !== 'thought') return;
+    segment.items.forEach((item, itemIndex) => {
+      if (item.kind !== 'tools') return;
+      item.tools.forEach((call, toolIndex) => visit(call, segmentIndex, itemIndex, toolIndex));
+    });
+  });
+}
+
+/** Key (`segment-item`) of the last thinking item, or '' when there is none. */
+function findLastThinkingKey(segments: TurnSegment[]): string {
+  let lastThinkingKey = '';
+  segments.forEach((segment, segmentIndex) => {
+    if (segment.type !== 'thought') return;
+    segment.items.forEach((item, itemIndex) => {
+      if (item.kind === 'thinking') lastThinkingKey = `${segmentIndex}-${itemIndex}`;
+    });
+  });
+  return lastThinkingKey;
+}
+
+/** Key (`segment-item-tool`) of the last sub-agent call still running, or null. */
+function findRunningSubagentKey(segments: TurnSegment[]): string | null {
+  let runningSubagentKey: string | null = null;
+  forEachTurnToolCall(segments, (tool, segmentIndex, itemIndex, toolIndex) => {
+    if (!isSubAgentToolCall(tool) || !isRunningToolCall(tool)) return;
+    runningSubagentKey = `${segmentIndex}-${itemIndex}-${toolIndex}`;
+  });
+  return runningSubagentKey;
 }
 
 function ThoughtProcess({
@@ -750,6 +807,227 @@ interface AIMessageRendererProps {
   questionContent?: ReactNode;
 }
 
+interface ExpandedItemsContext {
+  messageId: string;
+  approvalBindings?: Map<string, ToolApproval>;
+  autoOpenMcpApps: boolean;
+  userCollapsed: Set<string>;
+  userExpanded: Set<string>;
+}
+
+/**
+ * Auto-expand cards awaiting approval (and MCP apps when enabled), collapse finished
+ * plain tool cards, and respect the user's own toggles. Returns `previous` when unchanged.
+ */
+function computeExpandedItems(
+  previous: Set<string>,
+  segments: TurnSegment[],
+  ctx: ExpandedItemsContext,
+): Set<string> {
+  const { messageId, approvalBindings, autoOpenMcpApps, userCollapsed, userExpanded } = ctx;
+  const next = new Set(previous);
+  forEachTurnToolCall(segments, (call, segmentIndex, itemIndex, toolIndex) => {
+    if (isSubAgentToolCall(call) || call.name === 'write_todos') return;
+    const key = toolCardId(messageId, segmentIndex, itemIndex, toolIndex, call.id);
+    if (call.id && approvalBindings?.has(call.id) && !userCollapsed.has(key)) next.add(key);
+    if (parseMcpApp(call.mcpApp)) {
+      if (autoOpenMcpApps && !userCollapsed.has(key)) next.add(key);
+    } else if (call.content != null && !userExpanded.has(key)) {
+      next.delete(key);
+    }
+  });
+  return next.size === previous.size && [...next].every(key => previous.has(key)) ? previous : next;
+}
+
+interface ToolRenderContext {
+  messageId: string | undefined;
+  segmentIndex: number;
+  itemIndex: number;
+  expandedItems: Set<string>;
+  openedItems: Set<string>;
+  approvalBindings?: Map<string, ToolApproval>;
+  questionContent?: ReactNode;
+  runningSubagentKey: string | null;
+  toggleExpand: (itemId: string) => void;
+}
+
+function renderToolResult(toolCall: TurnToolCall): ReactNode {
+  const raw = toolCall.content;
+  if (raw == null) return <p className="text-xs text-muted-foreground italic">Waiting...</p>;
+  const full = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+  const kind = detectArtifactKind(full);
+  if (kind !== 'text' && full.length > 100) {
+    return <ArtifactViewer content={full} title={`${toolCall.name} result`} />;
+  }
+  return (
+    <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono max-h-40">
+      {full.slice(0, 2000)}
+    </pre>
+  );
+}
+
+function renderToolStatusIcon(failed: boolean, toolCall: TurnToolCall): ReactNode {
+  if (failed) return <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />;
+  if (toolCall.content != null) return <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />;
+  return <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />;
+}
+
+function toolResultLabel(failed: boolean, toolCall: TurnToolCall): string {
+  if (failed) return 'Error';
+  return toolCall.content != null ? 'Result' : 'Running...';
+}
+
+interface ToolCardState {
+  itemId: string;
+  isExpanded: boolean;
+  needsApproval: boolean;
+  hasMcpApp: boolean;
+  mcpAppDesc: ReturnType<typeof parseMcpApp>;
+  failed: boolean;
+}
+
+function renderToolCardHeader(
+  toolCall: TurnToolCall,
+  state: ToolCardState,
+  toggleExpand: (itemId: string) => void,
+): ReactNode {
+  const { itemId, isExpanded, hasMcpApp, failed } = state;
+  const queryHint = toolQueryHint(toolCall);
+  return (
+    <button
+      type="button"
+      onClick={() => toggleExpand(itemId)}
+      aria-expanded={isExpanded}
+      aria-controls={`tool-body-${itemId}`}
+      aria-label={`${isExpanded ? 'Collapse' : 'Expand'} tool call: ${toolCall.name}`}
+      className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-muted/30 transition-colors"
+    >
+      <div className="flex items-center gap-2 text-xs min-w-0">
+        {renderToolStatusIcon(failed, toolCall)}
+        <code className="font-mono text-[11px] bg-muted/50 px-1 py-0.5 rounded">{toolCall.name}</code>
+        {queryHint && (
+          <span className="text-muted-foreground/50 text-[11px] truncate">&quot;{queryHint}&quot;</span>
+        )}
+      </div>
+      <span className="flex items-center gap-2 shrink-0 ml-2">
+        {hasMcpApp && !isExpanded && (
+          <span className="text-[11px] text-muted-foreground/70">Click to open UI</span>
+        )}
+        {isExpanded ? (
+          <ChevronDown className="w-3 h-3 text-muted-foreground/40 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="w-3 h-3 text-muted-foreground/40 shrink-0" aria-hidden="true" />
+        )}
+      </span>
+    </button>
+  );
+}
+
+function renderToolCardBody(toolCall: TurnToolCall, state: ToolCardState): ReactNode {
+  const { itemId, isExpanded, needsApproval, hasMcpApp, mcpAppDesc, failed } = state;
+  return (
+    <div
+      id={`tool-body-${itemId}`}
+      className={cn("border-t border-border/30", !isExpanded && "hidden")}
+    >
+      <div className="px-3 pb-2 max-h-72 overflow-y-auto">
+        {isExpanded && (
+          <>
+            <div className="text-[10px] font-medium text-muted-foreground/50 mb-1 mt-2 uppercase tracking-wider">Arguments</div>
+            <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono">
+              {JSON.stringify(toolCall.args, null, 2)}
+            </pre>
+          </>
+        )}
+        {!needsApproval && hasMcpApp && (
+          <div className="mt-2">
+            <McpAppHostFromToolCall
+              mcpAppRaw={toolCall.mcpApp}
+              toolName={toolCall.name}
+              toolCancelled={toolCall.content != null && !mcpAppDesc?.result}
+              className="mb-2"
+            />
+          </div>
+        )}
+        {isExpanded && !needsApproval && (
+          <>
+            <div className={cn(
+              "text-[10px] font-medium mb-1 mt-2 uppercase tracking-wider",
+              failed ? "text-red-500/70" : "text-muted-foreground/50",
+            )}>
+              {toolResultLabel(failed, toolCall)}
+            </div>
+            {renderToolResult(toolCall)}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function renderToolCard(toolCall: TurnToolCall, idx: number, ctx: ToolRenderContext): ReactNode {
+  const itemId = toolCardId(ctx.messageId ?? '', ctx.segmentIndex, ctx.itemIndex, idx, toolCall.id);
+  const isExpanded = ctx.expandedItems.has(itemId);
+  const approval = toolCall.id ? ctx.approvalBindings?.get(toolCall.id) : undefined;
+  const needsApproval = Boolean(approval && !approval.decision);
+  const mcpAppDesc = parseMcpApp(toolCall.mcpApp);
+  const hasMcpApp = Boolean(mcpAppDesc);
+  // Keep an opened app alive when the user collapses its card.
+  const keepToolBodyMounted = isExpanded ||
+    (!needsApproval && hasMcpApp && ctx.openedItems.has(itemId));
+  const failed = toolCall.status === 'error';
+  const state: ToolCardState = { itemId, isExpanded, needsApproval, hasMcpApp, mcpAppDesc, failed };
+
+  return (
+    <div
+      key={itemId}
+      data-interrupt-id={approval?.interruptId}
+      data-action-index={approval?.actionIndex}
+      className={cn(
+        "border rounded-lg overflow-hidden bg-card/50",
+        needsApproval ? "border-yellow-500/60" : "border-border/40",
+      )}
+    >
+      {renderToolCardHeader(toolCall, state, ctx.toggleExpand)}
+
+      {keepToolBodyMounted && renderToolCardBody(toolCall, state)}
+      {approval && <ToolApprovalControls approval={approval} />}
+    </div>
+  );
+}
+
+function renderToolCall(toolCall: TurnToolCall, idx: number, ctx: ToolRenderContext): ReactNode {
+  const { messageId, segmentIndex: index, itemIndex } = ctx;
+  if (isSubAgentToolCall(toolCall)) {
+    const key = `${index}-${itemIndex}-${idx}`;
+    return (
+      <SubAgentIndicator
+        key={`${messageId}-sa-${itemIndex}-${idx}`}
+        toolCall={toolCall as any}
+        messageId={toolCall.id ?? `${messageId ?? 'msg'}-${index}-${itemIndex}`}
+        index={idx}
+        approval={toolCall.id ? ctx.approvalBindings?.get(toolCall.id) : undefined}
+        question={ctx.questionContent && key === ctx.runningSubagentKey ? embedQuestion(ctx.questionContent) : undefined}
+      />
+    );
+  }
+  const exchange = answeredClarify(toolCall);
+  if (exchange) {
+    return (
+      <div key={`${index}-ask-${idx}`} className="bg-card border border-border rounded-xl px-4 py-3 text-sm" role="group" aria-label="Answered question">
+        {exchange.question && <p className="font-medium text-foreground">{exchange.question}</p>}
+        <p className={exchange.question ? 'mt-1 text-muted-foreground' : 'text-muted-foreground'}>{exchange.answer}</p>
+      </div>
+    );
+  }
+  if (toolCall.name === 'write_todos') return null;
+  return renderToolCard(toolCall, idx, ctx);
+}
+
+function renderToolList(tools: TurnToolCall[], ctx: ToolRenderContext): ReactNode[] {
+  return tools.map((toolCall, idx) => renderToolCall(toolCall, idx, ctx));
+}
+
 export function AIMessageRenderer({
   message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
@@ -761,26 +1039,13 @@ export function AIMessageRenderer({
   useEffect(() => {
     const source = turn && turn.length > 0 ? turn : [message];
     const messageId = message.id ?? '';
-    setExpandedItems(previous => {
-      const next = new Set(previous);
-      buildTurnSegments(source).forEach((segment, segmentIndex) => {
-        if (segment.type !== 'thought') return;
-        segment.items.forEach((item, itemIndex) => {
-          if (item.kind !== 'tools') return;
-          item.tools.forEach((call, toolIndex) => {
-            if (isSubAgentToolCall(call) || call.name === 'write_todos') return;
-            const key = toolCardId(messageId, segmentIndex, itemIndex, toolIndex, call.id);
-            if (call.id && approvalBindings?.has(call.id) && !userCollapsed.current.has(key)) next.add(key);
-            if (parseMcpApp(call.mcpApp)) {
-              if (autoOpenMcpApps && !userCollapsed.current.has(key)) next.add(key);
-            } else if (call.content != null && !userExpanded.current.has(key)) {
-              next.delete(key);
-            }
-          });
-        });
-      });
-      return next.size === previous.size && [...next].every(key => previous.has(key)) ? previous : next;
-    });
+    setExpandedItems(previous => computeExpandedItems(previous, buildTurnSegments(source), {
+      messageId,
+      approvalBindings,
+      autoOpenMcpApps,
+      userCollapsed: userCollapsed.current,
+      userExpanded: userExpanded.current,
+    }));
   }, [messageKey, message, turn, approvalBindings, autoOpenMcpApps]);
 
   useEffect(() => {
@@ -809,13 +1074,7 @@ export function AIMessageRenderer({
   const renderMessage = useMemo(() => {
     const source = turn && turn.length > 0 ? turn : [message];
     const segments = buildTurnSegments(source);
-    let lastThinkingKey = '';
-    segments.forEach((segment, segmentIndex) => {
-      if (segment.type !== 'thought') return;
-      segment.items.forEach((item, itemIndex) => {
-        if (item.kind === 'thinking') lastThinkingKey = `${segmentIndex}-${itemIndex}`;
-      });
-    });
+    const lastThinkingKey = findLastThinkingKey(segments);
 
     const customBlocks = source.flatMap((item) => {
       const raw = (item as { custom_data?: unknown }).custom_data;
@@ -824,17 +1083,7 @@ export function AIMessageRenderer({
         : [];
     });
 
-    let runningSubagentKey: string | null = null;
-    segments.forEach((segment, segmentIndex) => {
-      if (segment.type !== 'thought') return;
-      segment.items.forEach((item, itemIndex) => {
-        if (item.kind !== 'tools') return;
-        item.tools.forEach((tool, toolIndex) => {
-          if (!isSubAgentToolCall(tool) || !isRunningToolCall(tool)) return;
-          runningSubagentKey = `${segmentIndex}-${itemIndex}-${toolIndex}`;
-        });
-      });
-    });
+    const runningSubagentKey = findRunningSubagentKey(segments);
 
     return (
       <div className="space-y-2 w-full" aria-live="off">
@@ -877,139 +1126,16 @@ export function AIMessageRenderer({
             }
             return (
               <div key={`tools-${itemIndex}`} className="space-y-2">
-                {item.tools.map((toolCall, idx) => {
-                  if (isSubAgentToolCall(toolCall)) {
-                    const key = `${index}-${itemIndex}-${idx}`;
-                    return (
-                      <SubAgentIndicator
-                        key={`${message.id}-sa-${itemIndex}-${idx}`}
-                        toolCall={toolCall as any}
-                        messageId={toolCall.id ?? `${message.id ?? 'msg'}-${index}-${itemIndex}`}
-                        index={idx}
-                        approval={toolCall.id ? approvalBindings?.get(toolCall.id) : undefined}
-                        question={questionContent && key === runningSubagentKey ? embedQuestion(questionContent) : undefined}
-                      />
-                    );
-                  }
-                  const exchange = answeredClarify(toolCall);
-                  if (exchange) {
-                    return (
-                      <div key={`${index}-ask-${idx}`} className="bg-card border border-border rounded-xl px-4 py-3 text-sm" role="group" aria-label="Answered question">
-                        {exchange.question && <p className="font-medium text-foreground">{exchange.question}</p>}
-                        <p className={exchange.question ? 'mt-1 text-muted-foreground' : 'text-muted-foreground'}>{exchange.answer}</p>
-                      </div>
-                    );
-                  }
-                  if (toolCall.name === 'write_todos') return null;
-                  const itemId = toolCardId(message.id ?? '', index, itemIndex, idx, toolCall.id);
-                  const isExpanded = expandedItems.has(itemId);
-                  const approval = toolCall.id ? approvalBindings?.get(toolCall.id) : undefined;
-                  const needsApproval = Boolean(approval && !approval.decision);
-                  const mcpAppDesc = parseMcpApp(toolCall.mcpApp);
-                  const hasMcpApp = Boolean(mcpAppDesc);
-                  // Keep an opened app alive when the user collapses its card.
-                  const keepToolBodyMounted = isExpanded ||
-                    (!needsApproval && hasMcpApp && openedItems.has(itemId));
-                  const failed = toolCall.status === 'error';
-                  const queryHint = toolQueryHint(toolCall);
-
-                  return (
-                    <div
-                      key={itemId}
-                      data-interrupt-id={approval?.interruptId}
-                      data-action-index={approval?.actionIndex}
-                      className={cn(
-                        "border rounded-lg overflow-hidden bg-card/50",
-                        needsApproval ? "border-yellow-500/60" : "border-border/40",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleExpand(itemId)}
-                        aria-expanded={isExpanded}
-                        aria-controls={`tool-body-${itemId}`}
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} tool call: ${toolCall.name}`}
-                        className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-muted/30 transition-colors"
-                      >
-                        <div className="flex items-center gap-2 text-xs min-w-0">
-                          {failed ? (
-                            <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />
-                          ) : toolCall.content != null ? (
-                            <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />
-                          )}
-                          <code className="font-mono text-[11px] bg-muted/50 px-1 py-0.5 rounded">{toolCall.name}</code>
-                          {queryHint && (
-                            <span className="text-muted-foreground/50 text-[11px] truncate">&quot;{queryHint}&quot;</span>
-                          )}
-                        </div>
-                        <span className="flex items-center gap-2 shrink-0 ml-2">
-                          {hasMcpApp && !isExpanded && (
-                            <span className="text-[11px] text-muted-foreground/70">Click to open UI</span>
-                          )}
-                          {isExpanded ? (
-                            <ChevronDown className="w-3 h-3 text-muted-foreground/40 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <ChevronRight className="w-3 h-3 text-muted-foreground/40 shrink-0" aria-hidden="true" />
-                          )}
-                        </span>
-                      </button>
-
-                      {keepToolBodyMounted && (
-                        <div
-                          id={`tool-body-${itemId}`}
-                          className={cn("border-t border-border/30", !isExpanded && "hidden")}
-                        >
-                          <div className="px-3 pb-2 max-h-72 overflow-y-auto">
-                            {isExpanded && (
-                              <>
-                                <div className="text-[10px] font-medium text-muted-foreground/50 mb-1 mt-2 uppercase tracking-wider">Arguments</div>
-                                <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono">
-                                  {JSON.stringify(toolCall.args, null, 2)}
-                                </pre>
-                              </>
-                            )}
-                            {!needsApproval && hasMcpApp && (
-                              <div className="mt-2">
-                                <McpAppHostFromToolCall
-                                  mcpAppRaw={toolCall.mcpApp}
-                                  toolName={toolCall.name}
-                                  toolCancelled={toolCall.content != null && !mcpAppDesc?.result}
-                                  className="mb-2"
-                                />
-                              </div>
-                            )}
-                            {isExpanded && !needsApproval && (
-                              <>
-                                <div className={cn(
-                                  "text-[10px] font-medium mb-1 mt-2 uppercase tracking-wider",
-                                  failed ? "text-red-500/70" : "text-muted-foreground/50",
-                                )}>
-                                  {failed ? 'Error' : toolCall.content != null ? 'Result' : 'Running...'}
-                                </div>
-                                {(() => {
-                                  const raw = toolCall.content;
-                                  if (raw == null) return <p className="text-xs text-muted-foreground italic">Waiting...</p>;
-                                  const full = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-                                  const kind = detectArtifactKind(full);
-                                  if (kind !== 'text' && full.length > 100) {
-                                    return <ArtifactViewer content={full} title={`${toolCall.name} result`} />;
-                                  }
-                                  return (
-                                    <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono max-h-40">
-                                      {full.slice(0, 2000)}
-                                    </pre>
-                                  );
-                                })()}
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      {approval && <ToolApprovalControls approval={approval} />}
-                    </div>
-                  );
+                {renderToolList(item.tools, {
+                  messageId: message.id,
+                  segmentIndex: index,
+                  itemIndex,
+                  expandedItems,
+                  openedItems,
+                  approvalBindings,
+                  questionContent,
+                  runningSubagentKey,
+                  toggleExpand,
                 })}
               </div>
             );

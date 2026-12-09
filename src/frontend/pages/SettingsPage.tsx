@@ -127,6 +127,7 @@ export function SettingsPage() {
                   const isActive = activeTab === tab.id;
                   return (
                     <button
+                      type="button"
                       key={tab.id}
                       id={`settings-tab-${tab.id}`}
                       role="tab"

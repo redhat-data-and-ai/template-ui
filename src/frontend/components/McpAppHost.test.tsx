@@ -1,6 +1,6 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import configReducer from "../redux/slices/config";
@@ -920,5 +920,645 @@ describe("McpAppHost", () => {
     );
     expect(container).toBeEmptyDOMElement();
     await waitFor(() => expect(appRendererSpy).not.toHaveBeenCalled());
+  });
+});
+
+type FallbackRequest = {
+  jsonrpc: "2.0";
+  id?: number;
+  method: string;
+  params?: Record<string, unknown>;
+};
+
+interface HostProps {
+  toolName: string;
+  toolCancelled: boolean;
+  toolResult?: Record<string, unknown>;
+  html?: string;
+  hostContext: {
+    theme: string;
+    containerDimensions: { maxWidth: number; maxHeight: number };
+    toolInfo: { tool: { name: string; inputSchema: Record<string, unknown> } };
+  };
+  hostCapabilities: Record<string, unknown>;
+  sandbox: { url: URL; csp?: unknown };
+  onReadResource: (params: { uri: string }) => Promise<{ contents: unknown[] }>;
+  onListResources: (params?: { cursor?: string }) => Promise<Record<string, unknown>>;
+  onListResourceTemplates: (params?: { cursor?: string }) => Promise<Record<string, unknown>>;
+  onCallTool: (params: {
+    name: string;
+    arguments?: Record<string, unknown>;
+  }) => Promise<Record<string, unknown>>;
+  onOpenLink: (params: { url: string }) => Promise<Record<string, unknown>>;
+  onMessage: (params: { role: string; content: unknown[] }) => Promise<Record<string, unknown>>;
+  onLoggingMessage: (params: { level?: string; logger?: string; data?: unknown }) => void;
+  onFallbackRequest: (request: FallbackRequest) => Promise<Record<string, unknown>>;
+  onSizeChanged: (params: { height?: number; width?: number }) => void;
+  onError: (err: Error) => void;
+}
+
+function lastProps(): HostProps {
+  const calls = appRendererSpy.mock.calls;
+  return calls[calls.length - 1][0] as HostProps;
+}
+
+const VALID_HTML = "<!DOCTYPE html><html></html>";
+
+function validRead(uri = "ui://charts/app.html", extra: Record<string, unknown> = {}) {
+  return {
+    contents: [
+      { uri, mimeType: "text/html;profile=mcp-app", text: VALID_HTML, ...extra },
+    ],
+  };
+}
+
+describe("McpAppHost additional behaviour", () => {
+  beforeEach(() => {
+    appRendererSpy.mockClear();
+    teardownResourceSpy.mockReset();
+    teardownResourceSpy.mockResolvedValue({});
+    readMcpAppResourceMock.mockReset();
+    readMcpAppResourceMock.mockResolvedValue(validRead());
+    listMcpAppResourcesMock.mockReset();
+    listMcpAppResourcesMock.mockResolvedValue({ resources: [] });
+    listMcpAppResourceTemplatesMock.mockReset();
+    listMcpAppToolsMock.mockReset();
+    listMcpAppToolsMock.mockResolvedValue({ tools: [] });
+    callMcpAppToolMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function mount(
+    app: Record<string, unknown> = sampleApp,
+    options?: Parameters<typeof renderWithStore>[1],
+    extra: { toolCancelled?: boolean; toolName?: string } = {},
+  ) {
+    const utils = renderWithStore(
+      <McpAppHost
+        toolName={extra.toolName ?? "show_chart"}
+        toolCancelled={extra.toolCancelled}
+        mcpApp={app as typeof sampleApp}
+      />,
+      options,
+    );
+    await waitFor(() => expect(appRendererSpy).toHaveBeenCalled());
+    return utils;
+  }
+
+  it("McpAppHostFromToolCall renders the host when enabled and descriptor is valid", async () => {
+    renderWithStore(
+      <McpAppHostFromToolCall
+        toolName="fallback_tool"
+        className="my-host"
+        mcpAppRaw={{ server: "charts", resourceUri: "ui://charts/app.html" }}
+      />,
+    );
+    const host = screen.getByTestId("mcp-app-host");
+    expect(host).toHaveClass("my-host");
+    expect(host).toHaveAttribute("data-mcp-server", "charts");
+    expect(screen.getByText("Loading interactive UI…")).toBeInTheDocument();
+    await waitFor(() => expect(appRendererSpy).toHaveBeenCalled());
+    expect(lastProps().toolName).toBe("fallback_tool");
+  });
+
+  it("uses light theme and no sandbox capabilities when resource has no CSP/permissions", async () => {
+    const store = configureStore({
+      reducer: { config: configReducer, userSettings: userSettingsReducer },
+      preloadedState: {
+        userSettings: {
+          theme: "light" as const,
+          debugMode: false,
+          developerMode: false,
+          alwaysAllowedTools: [],
+          autoApproveAllTools: false,
+          _userOverrides: {},
+        },
+      },
+    });
+    render(
+      <Provider store={store}>
+        <McpAppHost toolName="show_chart" mcpApp={sampleApp} />
+      </Provider>,
+    );
+    await waitFor(() => expect(appRendererSpy).toHaveBeenCalled());
+    const props = lastProps();
+    expect(props.hostContext.theme).toBe("light");
+    expect(props.hostCapabilities).not.toHaveProperty("sandbox");
+    expect(props.sandbox.csp).toBeUndefined();
+    expect(props.sandbox.url.searchParams.get("permissions")).toBeNull();
+    expect(props.html).toBe(VALID_HTML);
+  });
+
+  it("normalizes tools/list inputSchema across pages (properties, required)", async () => {
+    listMcpAppToolsMock
+      .mockResolvedValueOnce({
+        tools: [{ name: "show_chart", inputSchema: { type: "string" } }],
+        nextCursor: "p2",
+      })
+      .mockResolvedValueOnce({
+        tools: [
+          {
+            name: "show_chart",
+            inputSchema: { type: "object", properties: ["bad"], required: ["a", 1], extra: true },
+          },
+        ],
+      });
+    await mount();
+    await waitFor(() =>
+      expect(lastProps().hostContext.toolInfo.tool.inputSchema).toEqual({
+        type: "object",
+        properties: ["bad"],
+        required: ["a"],
+        extra: true,
+      }),
+    );
+    expect(listMcpAppToolsMock).toHaveBeenNthCalledWith(2, "charts", "p2");
+  });
+
+  it("keeps default inputSchema when tool not found, list is malformed, or tools/list fails", async () => {
+    listMcpAppToolsMock.mockResolvedValueOnce({ tools: "nope" } as never);
+    await mount();
+    await waitFor(() => expect(listMcpAppToolsMock).toHaveBeenCalled());
+    expect(lastProps().hostContext.toolInfo.tool.inputSchema).toEqual({ type: "object" });
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    appRendererSpy.mockClear();
+    listMcpAppToolsMock.mockRejectedValueOnce(new Error("boom"));
+    await mount();
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "[McpAppHost] tools/list for inputSchema failed:",
+        expect.any(Error),
+      ),
+    );
+    expect(lastProps().hostContext.toolInfo.tool.inputSchema).toEqual({ type: "object" });
+  });
+
+  it("falls back to toolName prop and passes structuredContent/_meta in toolResult", async () => {
+    await mount({
+      server: "charts",
+      resourceUri: "ui://charts/app.html",
+      result: { content: "not-array", structuredContent: { v: 1 }, _meta: { m: 1 }, isError: 1 },
+    }, undefined, { toolName: "prop_tool", toolCancelled: true });
+    const props = lastProps();
+    expect(props.toolName).toBe("prop_tool");
+    expect(props.toolResult).toEqual({
+      content: [],
+      isError: true,
+      structuredContent: { v: 1 },
+      _meta: { m: 1 },
+    });
+    // A result is present so the tool is not reported cancelled.
+    expect(props.toolCancelled).toBe(false);
+  });
+
+  it("uses read-only CSP when resources/list fallback throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    listMcpAppResourcesMock.mockRejectedValue(new Error("list down"));
+    readMcpAppResourceMock.mockResolvedValue(
+      validRead("ui://charts/app.html", {
+        _meta: { ui: { csp: { connectDomains: ["https://api"] } } },
+      }),
+    );
+    await mount();
+    expect(warn).toHaveBeenCalledWith(
+      "[McpAppHost] resources/list CSP fallback failed:",
+      expect.any(Error),
+    );
+    expect(lastProps().sandbox.csp).toMatchObject({ connectDomains: ["https://api"] });
+    expect(lastProps().hostCapabilities).toMatchObject({
+      sandbox: { csp: { connectDomains: ["https://api"] } },
+    });
+  });
+
+  it("shows a generic error when prefetch rejects with a non-Error", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    readMcpAppResourceMock.mockRejectedValue("weird");
+    renderWithStore(<McpAppHost toolName="show_chart" mcpApp={sampleApp} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "MCP App failed to load: Failed to load MCP App resource",
+    );
+  });
+
+  it("tears down the previous View and reloads when the resource changes", async () => {
+    const { rerender } = await mount();
+    readMcpAppResourceMock.mockResolvedValue(validRead("ui://charts/other.html"));
+    const store = configureStore({
+      reducer: { config: configReducer, userSettings: userSettingsReducer },
+    });
+    // Rerender with the same Provider tree shape used by renderWithStore.
+    rerender(
+      <Provider store={store}>
+        <McpAppHost
+          toolName="show_chart"
+          mcpApp={{ ...sampleApp, resourceUri: "ui://charts/other.html" }}
+        />
+      </Provider>,
+    );
+    await waitFor(() => expect(teardownResourceSpy).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(readMcpAppResourceMock).toHaveBeenLastCalledWith("charts", "ui://charts/other.html"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("mcp-app-host")).toHaveAttribute(
+        "data-mcp-resource",
+        "ui://charts/other.html",
+      ),
+    );
+    expect(await screen.findByTestId("mock-app-renderer")).toBeInTheDocument();
+  });
+
+  it("ignores stale resource reads after unmount", async () => {
+    let resolveRead: (v: unknown) => void = () => {};
+    readMcpAppResourceMock.mockReturnValue(
+      new Promise((r) => {
+        resolveRead = r;
+      }) as never,
+    );
+    const { unmount } = renderWithStore(<McpAppHost toolName="show_chart" mcpApp={sampleApp} />);
+    unmount();
+    resolveRead(validRead());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(appRendererSpy).not.toHaveBeenCalled();
+    expect(listMcpAppResourcesMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale CSP list results after unmount", async () => {
+    let resolveList: (v: unknown) => void = () => {};
+    listMcpAppResourcesMock.mockReturnValue(
+      new Promise((r) => {
+        resolveList = r;
+      }) as never,
+    );
+    const { unmount } = renderWithStore(<McpAppHost toolName="show_chart" mcpApp={sampleApp} />);
+    await waitFor(() => expect(listMcpAppResourcesMock).toHaveBeenCalled());
+    unmount();
+    resolveList({ resources: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(appRendererSpy).not.toHaveBeenCalled();
+  });
+
+  it("warns when host teardown fails on unmount", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    teardownResourceSpy.mockImplementation(() => {
+      throw new Error("bridge closed");
+    });
+    const { unmount } = await mount();
+    unmount();
+    await waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(
+        "[McpAppHost] teardownResource failed:",
+        expect.any(Error),
+      ),
+    );
+  });
+
+  it("closes the UI on request-teardown from its own iframe only", async () => {
+    const { unmount } = await mount();
+    const iframe = screen.getByTitle("mcp-app-sandbox") as HTMLIFrameElement;
+
+    // Wrong method and foreign source are ignored.
+    window.dispatchEvent(new MessageEvent("message", { data: { method: "other" } }));
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { method: "ui/notifications/request-teardown" },
+        source: window,
+      }),
+    );
+    window.dispatchEvent(new MessageEvent("message", { data: null }));
+    expect(teardownResourceSpy).not.toHaveBeenCalled();
+
+    const fromFrame = () =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { method: "ui/notifications/request-teardown" },
+          source: iframe.contentWindow,
+        }),
+      );
+    fromFrame();
+    expect(await screen.findByText("Interactive UI closed.")).toBeInTheDocument();
+    expect(teardownResourceSpy).toHaveBeenCalledTimes(1);
+
+    // Already torn down: a second request and the unmount don't teardown again.
+    fromFrame();
+    unmount();
+    expect(teardownResourceSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports container width from ResizeObserver, ignoring zero widths", async () => {
+    const callbacks: Array<(entries: Array<{ contentRect: { width: number } }>) => void> = [];
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(cb: (entries: Array<{ contentRect: { width: number } }>) => void) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect = disconnect;
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    const { unmount } = await mount();
+    const cb = callbacks[callbacks.length - 1];
+    act(() => cb([{ contentRect: { width: 0 } }]));
+    expect(lastProps().hostContext.containerDimensions.maxWidth).toBe(4096);
+    act(() => cb([{ contentRect: { width: 640.6 } }]));
+    await waitFor(() =>
+      expect(lastProps().hostContext.containerDimensions.maxWidth).toBe(641),
+    );
+    act(() => cb([]));
+    expect(lastProps().hostContext.containerDimensions.maxWidth).toBe(641);
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it("onError shows the error message or a default", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    act(() => lastProps().onError(new Error("")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to render MCP App");
+    expect(screen.queryByTestId("mock-app-renderer")).not.toBeInTheDocument();
+  });
+
+  it("onError surfaces a specific message", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await mount();
+    act(() => lastProps().onError(new Error("iframe crashed")));
+    expect(await screen.findByRole("alert")).toHaveTextContent("iframe crashed");
+  });
+
+  it("onSizeChanged ignores missing/non-positive heights", async () => {
+    await mount();
+    const frame = screen.getByTestId("mock-app-renderer").parentElement;
+    act(() => lastProps().onSizeChanged({ width: 10 }));
+    act(() => lastProps().onSizeChanged({ height: 0 }));
+    expect(frame).toHaveStyle({ height: "420px" });
+    act(() => lastProps().onSizeChanged({ height: 10 }));
+    await waitFor(() => expect(frame).toHaveStyle({ height: "120px" }));
+  });
+
+  it("onLoggingMessage routes each level to the right console method", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    await mount();
+    const log = lastProps().onLoggingMessage;
+    log({ level: "error", data: 1 });
+    log({ level: "critical", logger: "x", data: 2 });
+    log({ level: "warning", data: 3 });
+    log({ level: "warn", data: 4 });
+    log({ level: "debug", data: 5 });
+    log({ data: 6 });
+    expect(error).toHaveBeenCalledWith("[MCP App:charts]", 1);
+    expect(error).toHaveBeenCalledWith("[MCP App:charts:x]", 2);
+    expect(warn).toHaveBeenCalledWith("[MCP App:charts]", 3);
+    expect(warn).toHaveBeenCalledWith("[MCP App:charts]", 4);
+    expect(debug).toHaveBeenCalledWith("[MCP App:charts]", 5);
+    expect(info).toHaveBeenCalledWith("[MCP App:charts]", 6);
+  });
+
+  it("onMessage rejects non-user roles, empty text and send failures", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sendUserMessage = vi.fn().mockRejectedValue(new Error("send failed"));
+    await mount(sampleApp, { chatActions: { sendUserMessage, setMcpModelContext: vi.fn() } });
+    const { onMessage } = lastProps();
+    await expect(
+      onMessage({ role: "assistant", content: [{ type: "text", text: "x" }] }),
+    ).resolves.toEqual({ isError: true });
+    await expect(onMessage({ role: "user", content: [{ type: "image" }] })).resolves.toEqual({
+      isError: true,
+    });
+    expect(sendUserMessage).not.toHaveBeenCalled();
+    await expect(
+      onMessage({ role: "user", content: [{ type: "text", text: "hi" }] }),
+    ).resolves.toEqual({ isError: true });
+    expect(sendUserMessage).toHaveBeenCalledWith("hi");
+    expect(errorSpy).toHaveBeenCalledWith("[McpAppHost] ui/message failed:", expect.any(Error));
+  });
+
+  it("onOpenLink rejects non-http(s) protocols without confirming", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    await mount();
+    await expect(lastProps().onOpenLink({ url: "javascript:alert(1)" })).resolves.toEqual({
+      isError: true,
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("onReadResource passes non-ui:// resources through and tolerates missing contents", async () => {
+    await mount();
+    readMcpAppResourceMock.mockResolvedValueOnce({} as never);
+    await expect(lastProps().onReadResource({ uri: "https://x/data.json" })).resolves.toEqual({
+      contents: [],
+    });
+    readMcpAppResourceMock.mockResolvedValueOnce(validRead());
+    await expect(
+      lastProps().onReadResource({ uri: "ui://charts/app.html" }),
+    ).resolves.toMatchObject({ contents: [{ text: VALID_HTML }] });
+  });
+
+  it("list proxies default to empty arrays and forward missing cursors", async () => {
+    await mount();
+    listMcpAppResourcesMock.mockResolvedValueOnce({} as never);
+    await expect(lastProps().onListResources()).resolves.toEqual({
+      resources: [],
+      nextCursor: undefined,
+    });
+    expect(listMcpAppResourcesMock).toHaveBeenLastCalledWith("charts", undefined);
+    listMcpAppResourceTemplatesMock.mockResolvedValueOnce({ nextCursor: "n" } as never);
+    await expect(lastProps().onListResourceTemplates()).resolves.toEqual({
+      resourceTemplates: [],
+      nextCursor: "n",
+    });
+  });
+
+  it("onCallTool defaults arguments to {} and normalizes the result", async () => {
+    await mount();
+    callMcpAppToolMock.mockResolvedValueOnce({
+      content: [{ type: "text", text: "r" }],
+      structuredContent: { a: 1 },
+      _meta: { trace: "t" },
+    } as never);
+    await expect(lastProps().onCallTool({ name: "t" })).resolves.toEqual({
+      content: [{ type: "text", text: "r" }],
+      isError: false,
+      structuredContent: { a: 1 },
+      _meta: { trace: "t" },
+    });
+    expect(callMcpAppToolMock).toHaveBeenCalledWith("charts", "t", {});
+  });
+
+  describe("onFallbackRequest", () => {
+    async function fallback() {
+      await mount();
+      return lastProps().onFallbackRequest;
+    }
+
+    it("ui/update-model-context throws InternalError without ChatActions", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fb = await fallback();
+      await expect(
+        fb({ jsonrpc: "2.0", method: "ui/update-model-context", params: {} }),
+      ).rejects.toMatchObject({ code: ErrorCode.InternalError });
+    });
+
+    it("ui/update-model-context tolerates missing params", async () => {
+      const setMcpModelContext = vi.fn();
+      await mount(sampleApp, {
+        chatActions: { sendUserMessage: vi.fn(), setMcpModelContext },
+      });
+      await expect(
+        lastProps().onFallbackRequest({ jsonrpc: "2.0", method: "ui/update-model-context" }),
+      ).resolves.toEqual({});
+      expect(setMcpModelContext).toHaveBeenCalledWith({
+        content: undefined,
+        structuredContent: undefined,
+      });
+    });
+
+    it("ui/download-file requires contents", async () => {
+      const fb = await fallback();
+      await expect(
+        fb({ jsonrpc: "2.0", method: "ui/download-file" }),
+      ).rejects.toMatchObject({ code: ErrorCode.InvalidParams, message: expect.stringMatching(/contents required/) });
+      await expect(
+        fb({ jsonrpc: "2.0", method: "ui/download-file", params: { contents: "x" } }),
+      ).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
+    });
+
+    it("ui/download-file summarizes multiple items in the confirm prompt", async () => {
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      const fb = await fallback();
+      await expect(
+        fb({
+          jsonrpc: "2.0",
+          method: "ui/download-file",
+          params: {
+            contents: [
+              { type: "resource", resource: {} },
+              { type: "resource_link", name: "report.pdf", uri: "ui://x/r" },
+              { type: "resource_link", uri: "https://h/dir/data.csv?x=1" },
+              { uri: "https://h/.." },
+              {},
+              { type: "resource", resource: { uri: "a/b\\c" } },
+            ],
+          },
+        }),
+      ).resolves.toEqual({ isError: true });
+      expect(confirm).toHaveBeenCalledWith(
+        "Download files from this app?\n\nfile 1\nreport.pdf\ndata.csv\nfile 4\nfile 5\nfile 6",
+      );
+    });
+
+    it("ui/download-file decodes base64 blobs with default mime and filename", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      let downloadName = "";
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        downloadName = this.download;
+      });
+      const fb = await fallback();
+      await expect(
+        fb({
+          jsonrpc: "2.0",
+          method: "ui/download-file",
+          params: { contents: [{ type: "resource", resource: { blob: btoa("hi") } }] },
+        }),
+      ).resolves.toEqual({});
+      const blob = createObjectURL.mock.calls[0][0] as Blob;
+      expect(blob.type).toBe("application/octet-stream");
+      expect(blob.size).toBe(2);
+      expect(downloadName).toBe("download");
+    });
+
+    it("ui/download-file rejects invalid base64, missing data and unsupported types", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const fb = await fallback();
+      const dl = (item: Record<string, unknown>) =>
+        fb({ jsonrpc: "2.0", method: "ui/download-file", params: { contents: [item] } });
+      await expect(dl({ type: "resource", resource: { blob: "%%%" } })).rejects.toMatchObject({
+        code: ErrorCode.InvalidParams,
+        message: expect.stringMatching(/not valid base64/),
+      });
+      await expect(dl({ type: "resource", resource: { uri: "x" } })).rejects.toMatchObject({
+        message: expect.stringMatching(/missing text\/blob/),
+      });
+      await expect(dl({ type: "text", text: "x" })).rejects.toMatchObject({
+        message: expect.stringMatching(/Unsupported download content type/),
+      });
+    });
+
+    it("ui/download-file resource_link fails when read returns no contents", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const fb = await fallback();
+      readMcpAppResourceMock.mockResolvedValueOnce({ contents: [] });
+      await expect(
+        fb({
+          jsonrpc: "2.0",
+          method: "ui/download-file",
+          params: { contents: [{ type: "resource_link", uri: "ui://x/file.txt" }] },
+        }),
+      ).rejects.toMatchObject({
+        code: ErrorCode.InvalidParams,
+        message: expect.stringMatching(/no contents for ui:\/\/x\/file.txt/),
+      });
+    });
+
+    it("ui/download-file resource_link falls back to link uri when read fields are missing", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const fb = await fallback();
+      readMcpAppResourceMock.mockResolvedValueOnce({ contents: [{ uri: 5, mimeType: 1, blob: 2 }] } as never);
+      await expect(
+        fb({
+          jsonrpc: "2.0",
+          method: "ui/download-file",
+          params: { contents: [{ type: "resource_link", uri: "ui://x/file.txt" }] },
+        }),
+      ).rejects.toMatchObject({ message: expect.stringMatching(/missing text\/blob/) });
+    });
+
+    it("ui/download-file resource_link downloads base64 blob content from resources/read", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      const fb = await fallback();
+      readMcpAppResourceMock.mockResolvedValueOnce({
+        contents: [{ mimeType: "image/png", blob: btoa("abc") }],
+      });
+      await expect(
+        fb({
+          jsonrpc: "2.0",
+          method: "ui/download-file",
+          params: { contents: [{ type: "resource_link", uri: "ui://x/pic.png" }] },
+        }),
+      ).resolves.toEqual({});
+      const blob = createObjectURL.mock.calls[0][0] as Blob;
+      expect(blob.type).toBe("image/png");
+      expect(blob.size).toBe(3);
+    });
+
+    it("tools/list includes nextCursor only when present and defaults tools", async () => {
+      const fb = await fallback();
+      listMcpAppToolsMock.mockResolvedValueOnce({ nextCursor: "c2" } as never);
+      await expect(
+        fb({ jsonrpc: "2.0", method: "tools/list", params: { cursor: "c1" } }),
+      ).resolves.toEqual({ tools: [], nextCursor: "c2" });
+      expect(listMcpAppToolsMock).toHaveBeenLastCalledWith("charts", "c1");
+      listMcpAppToolsMock.mockResolvedValueOnce({ tools: [{ name: "a" }], nextCursor: "" } as never);
+      await expect(fb({ jsonrpc: "2.0", method: "tools/list" })).resolves.toEqual({
+        tools: [{ name: "a" }],
+      });
+    });
   });
 });

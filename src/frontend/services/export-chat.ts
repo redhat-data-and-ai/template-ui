@@ -44,7 +44,16 @@ export function downloadFile(content: string, filename: string, mimeType: string
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+/** Equivalent to `value.replace(/^-+|-+$/g, '')` without regex backtracking. */
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start++;
+  while (end > start && value[end - 1] === '-') end--;
+  return value.slice(start, end);
+}
+
 export function slugifyExportBase(title: string): string {
-  const s = title.trim().replace(/[^a-z0-9-_]+/gi, '-').replace(/^-+|-+$/g, '');
+  const s = trimDashes(title.trim().replace(/[^a-z0-9-_]+/gi, '-'));
   return s.length > 0 ? s.slice(0, 80) : 'chat';
 }

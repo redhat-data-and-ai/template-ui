@@ -19,6 +19,11 @@ const TAG_OPTIONS: { value: CaseTag | 'all'; label: string }[] = [
   { value: 'multi_turn', label: 'multi_turn' },
 ];
 
+/** Returns `cases` with `deletedCase` re-appended, unless a case with the same id is already present. */
+function withRestoredCase(cases: TestCase[], deletedCase: TestCase): TestCase[] {
+  return cases.some((c) => c.id === deletedCase.id) ? cases : [...cases, deletedCase];
+}
+
 /** Full-page view for managing the eval dataset with search, tag filtering, CRUD operations, and model selection. */
 export function EvalDatasetPage() {
   const navigate = useNavigate();
@@ -132,7 +137,7 @@ export function EvalDatasetPage() {
       if (!deletedCase) return;
       let restored: TestCase[] = [];
       setCases((cur) => {
-        restored = cur.some((c) => c.id === id) ? cur : [...cur, deletedCase];
+        restored = withRestoredCase(cur, deletedCase);
         return restored;
       });
       const doSync = async () => {
@@ -176,6 +181,7 @@ export function EvalDatasetPage() {
       <div className="shrink-0 border-b border-border bg-card/60 backdrop-blur-sm px-6 py-3">
         <div className="max-w-6xl mx-auto flex items-center gap-3">
           <button
+            type="button"
             onClick={() => navigate('/settings?tab=developer')}
             className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors"
             aria-label="Back to settings"
@@ -227,6 +233,7 @@ export function EvalDatasetPage() {
             <div className="rounded-lg border border-red-200 bg-red-50 dark:bg-red-900/20 dark:border-red-800 px-4 py-8 text-center">
               <p className="text-sm text-red-600 dark:text-red-400">{loadError}</p>
               <button
+                type="button"
                 onClick={() => { setLoadError(''); void loadDataset(); }}
                 className="mt-3 text-xs text-red-600 dark:text-red-400 underline"
               >
@@ -260,6 +267,7 @@ export function EvalDatasetPage() {
                 </select>
 
                 <button
+                  type="button"
                   onClick={() => { setEditingCase(undefined); setModalOpen(true); }}
                   className="flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-sm font-medium text-white hover:bg-primary/90 transition-colors"
                 >

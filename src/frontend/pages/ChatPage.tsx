@@ -43,6 +43,13 @@ import {
 } from '../contexts/ChatActionsContext';
 import { formatMcpModelContext } from '../types/mcp-apps';
 
+/** Sidebar title from the first human message, truncated to 40 chars. */
+function deriveChatTitle(msgs: Message[]): string {
+  const first = msgs.find(m => m.type === 'human');
+  const content = first ? String(first.content) : '';
+  return content.length > 40 ? content.substring(0, 40) + '...' : content || 'Chat';
+}
+
 export function ChatPage({ threadId }: { threadId: string }) {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -138,11 +145,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
             id: chatId,
             updates: {
               messages: msgs,
-              title: (() => {
-                const first = msgs.find(m => m.type === 'human');
-                const content = first ? String(first.content) : '';
-                return content.length > 40 ? content.substring(0, 40) + '...' : content || 'Chat';
-              })(),
+              title: deriveChatTitle(msgs),
             },
           }));
           thread.setMessages(msgs.map(m => JSON.parse(JSON.stringify(m))));

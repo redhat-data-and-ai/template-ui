@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, fireEvent, render } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { screen, waitFor, fireEvent, render, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router-dom';
@@ -359,5 +359,210 @@ describe('OAuthConnections', () => {
         ]),
       );
     });
+  });
+});
+
+describe('OAuthConnections — error paths, polling and fallbacks', () => {
+  beforeEach(() => {
+    vi.mocked(fetchMcpOAuthConnections).mockReset();
+    vi.mocked(disconnectMcpOAuth).mockReset();
+    vi.mocked(startMcpOAuthConnect).mockReset();
+    vi.mocked(openMcpOAuthPopup).mockReset();
+    vi.mocked(reregisterMcpOAuth).mockReset();
+    vi.mocked(isPrivilegedUser).mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function toastTitles(store: ReturnType<typeof renderWithDeveloperMode>['store']) {
+    return store.getState().toasts.toasts.map((t: { title: string; variant?: string }) => [t.title, t.variant]);
+  }
+
+  it('shows a loading status before connections arrive', () => {
+    vi.mocked(fetchMcpOAuthConnections).mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<OAuthConnections />);
+    expect(screen.getByRole('status')).toHaveTextContent(/loading oauth connections/i);
+  });
+
+  it('uses a generic message for non-Error load failures and Retry reloads', async () => {
+    vi.mocked(fetchMcpOAuthConnections)
+      .mockRejectedValueOnce('nope')
+      .mockResolvedValueOnce([connected]);
+    renderWithProviders(<OAuthConnections />);
+    expect(await screen.findByText('Failed to load OAuth connections')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Smartsheet')).toBeInTheDocument();
+    expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to description when display_name and mcp_name are empty', async () => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([
+      { ...connected, display_name: '  ', mcp_name: '', description: '  Described  ' },
+    ]);
+    renderWithProviders(<OAuthConnections />);
+    expect(await screen.findByText('Described')).toBeInTheDocument();
+  });
+
+  it('shows Re-register for a connected DCR MCP and calls the API', async () => {
+    vi.mocked(isPrivilegedUser).mockReturnValue(true);
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([{ ...disconnected, connected: true }]);
+    vi.mocked(reregisterMcpOAuth).mockResolvedValue({
+      mcp_name: 'jira-mcp',
+      re_registered: true,
+      client_id: 'c',
+    });
+    renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /re-register jira/i }));
+    await waitFor(() => expect(reregisterMcpOAuth).toHaveBeenCalledWith('jira-mcp'));
+    expect(screen.getByRole('button', { name: /disconnect jira/i })).toBeInTheDocument();
+  });
+
+  it.each([
+    [new Error('rereg boom'), 'rereg boom'],
+    ['x', 'Re-register failed'],
+  ])('re-register failure (%s) shows error inline and as a danger toast', async (err, message) => {
+    vi.mocked(isPrivilegedUser).mockReturnValue(true);
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    vi.mocked(reregisterMcpOAuth).mockRejectedValue(err);
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /re-register jira/i }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    // list stays rendered alongside the inline error
+    expect(screen.getByText('Jira')).toBeInTheDocument();
+    expect(toastTitles(store)).toContainEqual([message, 'danger']);
+  });
+
+  it.each([
+    [new Error('disc boom'), 'disc boom'],
+    [42, 'Disconnect failed'],
+  ])('disconnect failure (%s) shows error and danger toast', async (err, message) => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([connected]);
+    vi.mocked(disconnectMcpOAuth).mockRejectedValue(err);
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /disconnect smartsheet/i }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(toastTitles(store)).toContainEqual([message, 'danger']);
+  });
+
+  it('disconnect success dispatches a success toast', async () => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([connected]);
+    vi.mocked(disconnectMcpOAuth).mockResolvedValue({ mcp_name: 'smartsheet-mcp', connected: false });
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /disconnect smartsheet/i }));
+    await waitFor(() => expect(toastTitles(store)).toContainEqual(['Disconnected Smartsheet', 'success']));
+  });
+
+  it.each([
+    [new Error('connect boom'), 'connect boom'],
+    [null, 'Connect failed'],
+  ])('authenticate failure (%s) shows error and danger toast', async (err, message) => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    vi.mocked(startMcpOAuthConnect).mockRejectedValue(err);
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /authenticate jira/i }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(toastTitles(store)).toContainEqual([message, 'danger']);
+    expect(openMcpOAuthPopup).not.toHaveBeenCalled();
+  });
+
+  it('polls the popup and refreshes once it closes, toasting when connected', async () => {
+    const popup = { closed: false } as Window;
+    vi.mocked(fetchMcpOAuthConnections)
+      .mockResolvedValueOnce([disconnected])
+      .mockResolvedValue([{ ...disconnected, connected: true }]);
+    vi.mocked(startMcpOAuthConnect).mockResolvedValue({ authorize_url: 'https://o.example/a' });
+    vi.mocked(openMcpOAuthPopup).mockReturnValue({ origin: 'https://o.example', popup });
+
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    const btn = await screen.findByRole('button', { name: /authenticate jira/i });
+    const setIntervalSpy = vi.spyOn(window, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+    await userEvent.click(btn);
+    await waitFor(() => expect(setIntervalSpy).toHaveBeenCalled());
+    const tick = setIntervalSpy.mock.calls[0][0] as () => void;
+    expect(setIntervalSpy.mock.calls[0][1]).toBe(500);
+
+    // still open: nothing happens
+    act(() => tick());
+    expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(1);
+
+    (popup as { closed: boolean }).closed = true;
+    act(() => tick());
+    expect(clearIntervalSpy).toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: /disconnect jira/i })).toBeInTheDocument();
+    expect(toastTitles(store)).toContainEqual(['jira-mcp connected', 'success']);
+
+    // after success, pending is cleared: another tick/focus does not refetch
+    const calls = vi.mocked(fetchMcpOAuthConnections).mock.calls.length;
+    act(() => tick());
+    fireEvent(window, new Event('focus'));
+    expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(calls);
+
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  });
+
+  it('keeps waiting when refresh after auth shows the MCP still disconnected', async () => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    vi.mocked(startMcpOAuthConnect).mockResolvedValue({ authorize_url: 'https://o.example/a' });
+    vi.mocked(openMcpOAuthPopup).mockReturnValue({ origin: 'https://o.example', popup: null as unknown as Window });
+
+    const { store } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /authenticate jira/i }));
+    await waitFor(() => expect(openMcpOAuthPopup).toHaveBeenCalled());
+
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(2));
+    // still pending -> focus again refetches
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(3));
+    expect(toastTitles(store).some(([t]) => t === 'jira-mcp connected')).toBe(false);
+  });
+
+  it('ignores mcp_oauth_done for a different MCP than the pending one, and malformed messages', async () => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    vi.mocked(startMcpOAuthConnect).mockResolvedValue({ authorize_url: 'https://o.example/a' });
+    vi.mocked(openMcpOAuthPopup).mockReturnValue({ origin: 'https://o.example', popup: null as unknown as Window });
+
+    renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /authenticate jira/i }));
+    await waitFor(() => expect(openMcpOAuthPopup).toHaveBeenCalled());
+    vi.mocked(fetchMcpOAuthConnections).mockClear();
+
+    const post = (data: unknown) =>
+      fireEvent(window, new MessageEvent('message', { data, origin: window.location.origin }));
+    post({ type: 'mcp_oauth_done', mcp_name: 'other-mcp' });
+    post({ type: 'mcp_oauth_done' });
+    post({ type: 'something' });
+    post(null);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchMcpOAuthConnections).not.toHaveBeenCalled();
+  });
+
+  it('focus without a pending auth does not refetch', async () => {
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    renderWithProviders(<OAuthConnections />);
+    await screen.findByText('Jira');
+    fireEvent(window, new Event('focus'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchMcpOAuthConnections).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears an active popup poll on unmount', async () => {
+    const popup = { closed: false } as Window;
+    vi.mocked(fetchMcpOAuthConnections).mockResolvedValue([disconnected]);
+    vi.mocked(startMcpOAuthConnect).mockResolvedValue({ authorize_url: 'https://o.example/a' });
+    vi.mocked(openMcpOAuthPopup).mockReturnValue({ origin: 'https://o.example', popup });
+    const { unmount } = renderWithDeveloperMode(<OAuthConnections />);
+    await userEvent.click(await screen.findByRole('button', { name: /authenticate jira/i }));
+    await waitFor(() => expect(openMcpOAuthPopup).toHaveBeenCalled());
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+    unmount();
+    expect(clearIntervalSpy).toHaveBeenCalled();
+    clearIntervalSpy.mockRestore();
   });
 });

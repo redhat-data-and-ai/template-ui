@@ -3,6 +3,7 @@ import type { AIMessage, Message } from "@langchain/langgraph-sdk";
 import { useRefreshableToken } from "./useRefreshableToken";
 import { chatStorage } from "@/services/chatStorage";
 import { buildAgentApiUrl } from "../lib/app-paths";
+import { randomIdSuffix } from '@/lib/random-id';
 
 export interface ToolCall {
   name: string;
@@ -23,6 +24,114 @@ interface AgentSteamChunk {
   type: 'token' | 'message';
   content: string | Message;
   chunk_id: number;
+}
+
+type SetMessages = (update: (prev: Message[]) => Message[]) => void;
+
+interface ChunkContext {
+  processedChunkIds: Set<number>;
+  isStreamingTokensRef: { current: boolean };
+  setMessages: SetMessages;
+}
+
+/** Strip the SSE `data: ` prefix; returns null for blank frames. */
+function extractFramePayload(line: string): string | null {
+  const trimmedLine = line.trim();
+  if (!trimmedLine) return null;
+  return trimmedLine.startsWith('data: ') ? trimmedLine.slice(6) : trimmedLine;
+}
+
+function mergeToolResultIntoMessages(prev: Message[], content: Message): Message[] {
+  const toolCallId = (content as { tool_call_id?: string }).tool_call_id;
+  if (!toolCallId) return [...prev];
+
+  return prev.map((message) => {
+    if (message.type !== 'ai' || !Array.isArray(message?.tool_calls) || message.tool_calls.length === 0) {
+      return message;
+    }
+    const idx = message.tool_calls.findIndex((tc) => tc.id === toolCallId);
+    if (idx === -1) return message;
+
+    const updatedCalls = message.tool_calls.map((tc, j) =>
+      j === idx ? { ...tc, content: content.content } : tc,
+    );
+    return { ...message, tool_calls: updatedCalls };
+  });
+}
+
+function appendTokenToLastMessage(prev: Message[], content: string): Message[] {
+  const last = prev[prev.length - 1];
+  if (!last || last.type !== 'ai') return prev;
+  const updated = { ...last, content: ((last.content as string) || '') + content };
+  return [...prev.slice(0, -1), updated];
+}
+
+function handleCustomMessage(content: Message, ctx: ChunkContext): void {
+  ctx.isStreamingTokensRef.current = false;
+  const toolCallStart = content.type === 'ai' && Array.isArray(content?.tool_calls) && content?.tool_calls?.length > 0;
+  const toolCallResult = content.type === 'tool';
+
+  if (toolCallStart) {
+    ctx.setMessages(prev => [...prev, content]);
+  } else if (toolCallResult) {
+    ctx.setMessages(prev => mergeToolResultIntoMessages(prev, content));
+  }
+}
+
+function handleStreamingToken(content: string, ctx: ChunkContext): void {
+  if (ctx.isStreamingTokensRef.current) {
+    ctx.setMessages(prev => appendTokenToLastMessage(prev, content));
+    return;
+  }
+  const message: AIMessage = {
+    type: "ai",
+    content: content,
+    tool_calls: [],
+    id: `${Date.now()}-${randomIdSuffix()}`,
+  };
+  ctx.setMessages(prev => [...prev, message]);
+  ctx.isStreamingTokensRef.current = true;
+}
+
+function handleParsedChunk(parsedResult: AgentSteamChunk, ctx: ChunkContext): void {
+  const { type, content, chunk_id, } = parsedResult;
+
+  if (chunk_id != null && ctx.processedChunkIds.has(chunk_id)) {
+    return;
+  }
+
+  if (chunk_id != null) {
+    ctx.processedChunkIds.add(chunk_id);
+  }
+
+  const isStreamingTokens = type === "token" && typeof content === 'string';
+
+  const isSomeCustomAIMessage = type === 'message' && typeof content === 'object' && content.type !== "human";
+
+  if (isSomeCustomAIMessage) {
+    handleCustomMessage(content, ctx);
+  } else if (isStreamingTokens) {
+    handleStreamingToken(content, ctx);
+  }
+}
+
+/** Process complete SSE frames; returns true once the DONE sentinel is seen. */
+function processStreamLines(lines: string[], ctx: ChunkContext): boolean {
+  for (const line of lines) {
+    const jsonData = extractFramePayload(line);
+    if (jsonData === null) continue;
+
+    if (jsonData === '[DONE]' || jsonData === 'DONE') {
+      return true;
+    }
+
+    try {
+      handleParsedChunk(JSON.parse(jsonData) as AgentSteamChunk, ctx);
+    } catch (parseError) {
+      console.warn("Failed to parse JSON chunk:", jsonData, parseError);
+    }
+  }
+  return false;
 }
 
 export function useDataStream({
@@ -120,6 +229,11 @@ export function useDataStream({
       }
 
       const decoder = new TextDecoder();
+      const chunkCtx: ChunkContext = {
+        processedChunkIds: processedChunkIdsRef.current,
+        isStreamingTokensRef,
+        setMessages,
+      };
       let buffer = "";
       let streamDone = false;
 
@@ -134,92 +248,7 @@ export function useDataStream({
 
         buffer = lines.pop() || '';
 
-        for (const line of lines) {
-          const trimmedLine = line.trim();
-
-          if (!trimmedLine) continue;
-
-          let jsonData = trimmedLine;
-          if (trimmedLine.startsWith('data: ')) {
-            jsonData = trimmedLine.slice(6);
-          }
-
-          if (jsonData === '[DONE]' || jsonData === 'DONE') {
-            streamDone = true;
-            break;
-          }
-
-          try {
-            const parsedResult = JSON.parse(jsonData) as AgentSteamChunk;
-            const { type, content, chunk_id, } = parsedResult;
-
-            if (chunk_id != null && processedChunkIdsRef.current.has(chunk_id)) {
-              continue;
-            }
-
-            if (chunk_id != null) {
-              processedChunkIdsRef.current.add(chunk_id);
-            }
-
-            const isStreamingTokens = type === "token" && typeof content === 'string';
-
-            const isSomeCustomAIMessage = type === 'message' && typeof content === 'object' && content.type !== "human";
-
-            if (isSomeCustomAIMessage) {
-              isStreamingTokensRef.current = false;
-              const toolCallStart = content.type === 'ai' && Array.isArray(content?.tool_calls) && content?.tool_calls?.length > 0;
-              const toolCallResult = content.type === 'tool';
-
-              if (toolCallStart) {
-
-                setMessages(prev => [...prev, content]);
-
-              } else if (toolCallResult) {
-
-                setMessages(prev => {
-                  const toolCallId = content.tool_call_id;
-                  if (!toolCallId) return [...prev];
-
-                  return prev.map((message) => {
-                    if (message.type !== 'ai' || !Array.isArray(message?.tool_calls) || message.tool_calls.length === 0) {
-                      return message;
-                    }
-                    const idx = message.tool_calls.findIndex((tc) => tc.id === toolCallId);
-                    if (idx === -1) return message;
-
-                    const updatedCalls = message.tool_calls.map((tc, j) =>
-                      j === idx ? { ...tc, content: content.content } : tc,
-                    );
-                    return { ...message, tool_calls: updatedCalls };
-                  });
-                });
-              }
-            } else if (isStreamingTokens) {
-
-              if (!isStreamingTokensRef.current) {
-                const message: AIMessage = {
-                  type: "ai",
-                  content: content,
-                  tool_calls: [],
-                  id: `${Date.now()}-${Math.random()}`,
-                };
-                setMessages(prev => [...prev, message]);
-                isStreamingTokensRef.current = true;
-              } else {
-                setMessages(prev => {
-                  const last = prev[prev.length - 1];
-                  if (!last || last.type !== 'ai') return prev;
-                  const updated = { ...last, content: ((last.content as string) || '') + content };
-                  return [...prev.slice(0, -1), updated];
-                });
-              }
-
-            }
-
-          } catch (parseError) {
-            console.warn("Failed to parse JSON chunk:", jsonData, parseError);
-          }
-        }
+        streamDone = processStreamLines(lines, chunkCtx);
       }
 
     } catch (error: unknown) {

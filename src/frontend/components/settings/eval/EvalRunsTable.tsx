@@ -164,6 +164,7 @@ export function EvalRunsTable({ runs, onViewReport }: EvalRunsTableProps) {
                   </td>
                   <td className="px-3 py-2.5 text-center">
                     <button
+                      type="button"
                       onClick={(e) => handleDownload(e, run)}
                       className="text-muted-foreground hover:text-foreground p-1"
                       title="Download JSON"
@@ -185,6 +186,7 @@ export function EvalRunsTable({ runs, onViewReport }: EvalRunsTableProps) {
           </span>
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={() => setPage((p) => Math.max(0, p - 1))}
               disabled={page === 0}
               className="text-xs px-3 py-1 rounded border border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -192,6 +194,7 @@ export function EvalRunsTable({ runs, onViewReport }: EvalRunsTableProps) {
               Previous
             </button>
             <button
+              type="button"
               onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
               disabled={page === totalPages - 1}
               className="text-xs px-3 py-1 rounded border border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

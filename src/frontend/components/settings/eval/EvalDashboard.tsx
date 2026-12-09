@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { buildAppPath } from '../../../lib/app-paths';
-import { useEvalDashboard } from '../../../hooks/useEvalDashboard';
+import { useEvalDashboard, type McpAuthRequired } from '../../../hooks/useEvalDashboard';
 import { useDatasetPresence } from '../../../hooks/useDatasetPresence';
 import type { EvalRow } from './eval-types';
 import { EvalControls } from './EvalControls';
@@ -22,6 +22,38 @@ function safeOpenAuthorize(url: string, target: string, features: string): void 
     if (parsed.protocol !== 'https:') return;
     window.open(url, target, `${features},noopener`);
   } catch { /* invalid URL — ignore */ }
+}
+
+/** User-friendly messages for common HTTP errors from the MCP connect endpoint (0 = fallback). */
+const CONNECT_ERROR_MESSAGES: Record<number, string> = {
+  401: 'Authentication required — check your session and try again.',
+  403: 'Access denied — you may not have permission to connect this service.',
+  404: 'Connect endpoint not found — check the MCP server URL in config.',
+  429: 'Too many requests — wait a moment and try again.',
+  502: 'Could not reach the MCP server — it may be down or misconfigured.',
+  503: 'MCP server unavailable — try again shortly.',
+  0:   'Network error — check your connection.',
+};
+
+/**
+ * Calls the MCP connect endpoint for a server and opens the authorization popup on success.
+ * Resolves to null when the popup was opened, otherwise to a user-facing error message.
+ */
+async function connectMcpServer(server: McpAuthRequired): Promise<string | null> {
+  let r: Response;
+  try {
+    r = await fetch(buildAppPath(`/api/proxy/agent${server.connect_url}`), { method: 'POST', credentials: 'same-origin' });
+  } catch {
+    return 'Network error — could not reach the server.';
+  }
+  try {
+    const b = await r.json() as { authorize_url?: string; detail?: string; error?: string };
+    if (b.authorize_url) {
+      safeOpenAuthorize(b.authorize_url, `mcp-connect-${server.name}`, 'width=600,height=700');
+      return null;
+    }
+  } catch { /* ignore parse error, fall through to status-based message */ }
+  return CONNECT_ERROR_MESSAGES[r.status] ?? CONNECT_ERROR_MESSAGES[0];
 }
 
 /** Main eval settings view composing controls, status bar, trend charts, run history, and the full report modal. */
@@ -46,6 +78,18 @@ export function EvalDashboard() {
   const [reportData, setReportData] = useState<EvalRow | null>(null);
   const [connectErrors, setConnectErrors] = useState<Record<string, string>>({});
 
+  /** Validates the server's connect URL, then starts the MCP connect flow and records any error for display. */
+  function handleAuthenticate(server: McpAuthRequired) {
+    setConnectErrors((e) => ({ ...e, [server.name]: '' }));
+    if (!isSafeConnectUrl(server.connect_url)) {
+      setConnectErrors((e) => ({ ...e, [server.name]: 'Invalid connect URL from server.' }));
+      return;
+    }
+    void connectMcpServer(server).then((msg) => {
+      if (msg !== null) setConnectErrors((e) => ({ ...e, [server.name]: msg }));
+    });
+  }
+
   const hasResult = result != null;
   const hasHistory = (history?.runs?.length ?? 0) > 0;
 
@@ -69,39 +113,9 @@ export function EvalDashboard() {
             {authRequired.map((server) => (
               <div key={server.name} className="flex flex-col gap-1">
                 <button
+                  type="button"
                   className="w-fit rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700"
-                  onClick={() => {
-                    setConnectErrors((e) => ({ ...e, [server.name]: '' }));
-                    if (!isSafeConnectUrl(server.connect_url)) {
-                      setConnectErrors((e) => ({ ...e, [server.name]: 'Invalid connect URL from server.' }));
-                      return;
-                    }
-                    fetch(buildAppPath(`/api/proxy/agent${server.connect_url}`), { method: 'POST', credentials: 'same-origin' })
-                      .then(async (r) => {
-                        try {
-                          const b = await r.json() as { authorize_url?: string; detail?: string; error?: string };
-                          if (b.authorize_url) {
-                            safeOpenAuthorize(b.authorize_url, `mcp-connect-${server.name}`, 'width=600,height=700');
-                            return;
-                          }
-                        } catch { /* ignore parse error, fall through to status-based message */ }
-                        // Map common HTTP errors to user-friendly messages
-                        const friendly: Record<number, string> = {
-                          401: 'Authentication required — check your session and try again.',
-                          403: 'Access denied — you may not have permission to connect this service.',
-                          404: 'Connect endpoint not found — check the MCP server URL in config.',
-                          429: 'Too many requests — wait a moment and try again.',
-                          502: 'Could not reach the MCP server — it may be down or misconfigured.',
-                          503: 'MCP server unavailable — try again shortly.',
-                          0:   'Network error — check your connection.',
-                        };
-                        const msg = friendly[r.status] ?? friendly[0];
-                        setConnectErrors((e) => ({ ...e, [server.name]: msg }));
-                      })
-                      .catch(() => {
-                        setConnectErrors((e) => ({ ...e, [server.name]: 'Network error — could not reach the server.' }));
-                      });
-                  }}
+                  onClick={() => handleAuthenticate(server)}
                 >
                   Authenticate {server.name.charAt(0).toUpperCase() + server.name.slice(1)}
                 </button>
@@ -113,7 +127,7 @@ export function EvalDashboard() {
           </div>
           <p className="text-xs text-yellow-700">
             After authenticating, click Evaluate again.{' '}
-            <button className="underline" onClick={clearAuthRequired}>Dismiss</button>
+            <button type="button" className="underline" onClick={clearAuthRequired}>Dismiss</button>
           </p>
         </div>
       )}

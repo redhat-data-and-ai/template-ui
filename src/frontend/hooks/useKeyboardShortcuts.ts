@@ -46,77 +46,62 @@ function pickStreamingGetter(): (() => boolean) | undefined {
   return undefined;
 }
 
+type ActionKey =
+  | 'onFocusInput'
+  | 'onToggleHelp'
+  | 'onOpenSettings'
+  | 'onExportChat'
+  | 'onNewChat';
+
+function handleEscape(e: KeyboardEvent): void {
+  const streaming = pickStreamingGetter()?.() ?? false;
+  const cancel = pickCallback('onCancelStream');
+  const blur = pickCallback('onBlurChatInput');
+  if (streaming && cancel) {
+    cancel();
+    e.preventDefault();
+    return;
+  }
+  if (blur) {
+    blur();
+    e.preventDefault();
+  }
+}
+
+/** Resolves a non-Escape key event to the shortcut action it triggers, if any. */
+function resolveShortcut(e: KeyboardEvent): ActionKey | null {
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === '/' && !mod && !e.altKey) return 'onFocusInput';
+  if (e.key === '?') return 'onToggleHelp';
+  if (!mod || e.altKey) return null;
+  const key = e.key.toLowerCase();
+  if (e.shiftKey && key === 's') return 'onOpenSettings';
+  if (e.shiftKey && key === 'e') return 'onExportChat';
+  if (!e.shiftKey && key === 'n') return 'onNewChat';
+  return null;
+}
+
+function handleKeydown(e: KeyboardEvent): void {
+  if (e.repeat) return;
+
+  if (e.key === 'Escape') {
+    handleEscape(e);
+    return;
+  }
+
+  if (isEditableTarget(e.target)) return;
+
+  const action = resolveShortcut(e);
+  if (!action) return;
+  const fn = pickCallback(action);
+  if (fn) {
+    e.preventDefault();
+    fn();
+  }
+}
+
 function attachGlobalListener(): void {
-  globalListener = (e: KeyboardEvent) => {
-    if (e.repeat) return;
-
-    const inEditable = isEditableTarget(e.target);
-
-    if (e.key === 'Escape') {
-      const streaming = pickStreamingGetter()?.() ?? false;
-      const cancel = pickCallback('onCancelStream');
-      const blur = pickCallback('onBlurChatInput');
-      if (streaming && cancel) {
-        cancel();
-        e.preventDefault();
-        return;
-      }
-      if (blur) {
-        blur();
-        e.preventDefault();
-      }
-      return;
-    }
-
-    if (inEditable) return;
-
-    const mod = e.ctrlKey || e.metaKey;
-
-    if (e.key === '/' && !mod && !e.altKey) {
-      const fn = pickCallback('onFocusInput');
-      if (fn) {
-        e.preventDefault();
-        fn();
-      }
-      return;
-    }
-
-    if (e.key === '?') {
-      const fn = pickCallback('onToggleHelp');
-      if (fn) {
-        e.preventDefault();
-        fn();
-      }
-      return;
-    }
-
-    if (mod && e.shiftKey && e.key.toLowerCase() === 's' && !e.altKey) {
-      const fn = pickCallback('onOpenSettings');
-      if (fn) {
-        e.preventDefault();
-        fn();
-      }
-      return;
-    }
-
-    if (mod && e.shiftKey && e.key.toLowerCase() === 'e' && !e.altKey) {
-      const fn = pickCallback('onExportChat');
-      if (fn) {
-        e.preventDefault();
-        fn();
-      }
-      return;
-    }
-
-    if (mod && !e.shiftKey && e.key.toLowerCase() === 'n' && !e.altKey) {
-      const fn = pickCallback('onNewChat');
-      if (fn) {
-        e.preventDefault();
-        fn();
-      }
-    }
-  };
-
+  globalListener = handleKeydown;
   document.addEventListener('keydown', globalListener);
 }
 

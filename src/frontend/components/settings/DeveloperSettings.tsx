@@ -28,6 +28,7 @@ function CollapsibleSection({
   return (
     <div className="border border-border rounded-lg overflow-hidden">
       <button
+        type="button"
         onClick={toggle}
         className="w-full flex items-center justify-between px-4 py-3 bg-secondary/30 hover:bg-secondary/50 transition-colors text-left cursor-pointer"
       >
@@ -244,8 +245,26 @@ function SkillContentModal({
     }
   };
 
+  const closeOnBackdropMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) {
+      onClose();
+    } else {
+      // Mousedowns from inside the dialog stop here, as they did when the dialog
+      // itself called stopPropagation (the dialog is the backdrop's only child).
+      event.stopPropagation();
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={onClose}>
+    // Mouse/keyboard handlers live on the presentational backdrop: a mousedown
+    // directly on the backdrop (not bubbled from the dialog) closes the modal,
+    // and Tab key events bubbling up from inside the dialog are trapped.
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="presentation"
+      onMouseDown={closeOnBackdropMouseDown}
+      onKeyDown={trapFocus}
+    >
       <section
         ref={dialogRef}
         role="dialog"
@@ -253,8 +272,6 @@ function SkillContentModal({
         aria-labelledby="skill-content-title"
         tabIndex={-1}
         className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
-        onMouseDown={(event) => event.stopPropagation()}
-        onKeyDown={trapFocus}
       >
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div className="min-w-0">
@@ -285,12 +302,90 @@ function SkillContentModal({
   );
 }
 
+function agentHasDetails(agent: AgentNode): boolean {
+  return Boolean(
+    agent.description || agent.model || agent.tools?.length || agent.skills?.length || agent.mcps?.length || agent.body,
+  );
+}
+
+function CodeListSection({ label, items }: { label: string; items?: string[] }) {
+  if (!items?.length) return null;
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="mt-1 flex flex-wrap gap-1.5">
+        {items.map((item) => <code key={item} className="rounded bg-muted px-2 py-1 text-xs">{item}</code>)}
+      </div>
+    </div>
+  );
+}
+
+function SystemPromptSection({
+  body,
+  promptCopied,
+  onCopy,
+}: {
+  body: string;
+  promptCopied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div>
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">System prompt</p>
+      <div className="relative mt-2">
+        <button
+          type="button"
+          onClick={onCopy}
+          className="absolute right-4 top-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+          aria-label={promptCopied ? 'System prompt copied' : 'Copy system prompt'}
+        >
+          {promptCopied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+        </button>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-secondary/30 pb-3 pl-3 pr-3 pt-10 font-mono text-xs leading-5 text-foreground">
+          {body}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
+function AgentDetailsBody({
+  agent,
+  promptCopied,
+  onCopyPrompt,
+}: {
+  agent: AgentNode;
+  promptCopied: boolean;
+  onCopyPrompt: () => void;
+}) {
+  return (
+    <div className="ml-2 mt-1 space-y-3 border-l border-border py-1 pl-4 text-sm">
+      {agentHasDetails(agent) ? null : <p className="text-muted-foreground">No additional configuration.</p>}
+      {agent.description ? (
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Description</p>
+          <p className="mt-1 text-foreground">{agent.description}</p>
+        </div>
+      ) : null}
+      {agent.model ? (
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Model</p>
+          <code className="mt-1 inline-block rounded bg-muted px-2 py-1 text-xs">{agent.model}</code>
+        </div>
+      ) : null}
+      <CodeListSection label="Tools" items={agent.tools} />
+      <CodeListSection label="Skills" items={agent.skills} />
+      <CodeListSection label="MCP servers" items={agent.mcps} />
+      {agent.body ? (
+        <SystemPromptSection body={agent.body} promptCopied={promptCopied} onCopy={onCopyPrompt} />
+      ) : null}
+    </div>
+  );
+}
+
 function AgentDetails({ agent, isMainAgent = false }: { agent: AgentNode; isMainAgent?: boolean }) {
   const [open, setOpen] = useState(false);
   const [promptCopied, setPromptCopied] = useState(false);
-  const hasDetails = Boolean(
-    agent.description || agent.model || agent.tools?.length || agent.skills?.length || agent.mcps?.length || agent.body,
-  );
 
   const copyPrompt = async () => {
     if (!navigator.clipboard) return;
@@ -325,63 +420,7 @@ function AgentDetails({ agent, isMainAgent = false }: { agent: AgentNode; isMain
         />
       </button>
       {open ? (
-        <div className="ml-2 mt-1 space-y-3 border-l border-border py-1 pl-4 text-sm">
-          {!hasDetails ? <p className="text-muted-foreground">No additional configuration.</p> : null}
-          {agent.description ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Description</p>
-              <p className="mt-1 text-foreground">{agent.description}</p>
-            </div>
-          ) : null}
-          {agent.model ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Model</p>
-              <code className="mt-1 inline-block rounded bg-muted px-2 py-1 text-xs">{agent.model}</code>
-            </div>
-          ) : null}
-          {agent.tools?.length ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Tools</p>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {agent.tools.map((tool) => <code key={tool} className="rounded bg-muted px-2 py-1 text-xs">{tool}</code>)}
-              </div>
-            </div>
-          ) : null}
-          {agent.skills?.length ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Skills</p>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {agent.skills.map((skill) => <code key={skill} className="rounded bg-muted px-2 py-1 text-xs">{skill}</code>)}
-              </div>
-            </div>
-          ) : null}
-          {agent.mcps?.length ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">MCP servers</p>
-              <div className="mt-1 flex flex-wrap gap-1.5">
-                {agent.mcps.map((mcp) => <code key={mcp} className="rounded bg-muted px-2 py-1 text-xs">{mcp}</code>)}
-              </div>
-            </div>
-          ) : null}
-          {agent.body ? (
-            <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">System prompt</p>
-              <div className="relative mt-2">
-                <button
-                  type="button"
-                  onClick={() => { void copyPrompt(); }}
-                  className="absolute right-4 top-2 z-10 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
-                  aria-label={promptCopied ? 'System prompt copied' : 'Copy system prompt'}
-                >
-                  {promptCopied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-                </button>
-                <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-secondary/30 pb-3 pl-3 pr-3 pt-10 font-mono text-xs leading-5 text-foreground">
-                  {agent.body}
-                </pre>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <AgentDetailsBody agent={agent} promptCopied={promptCopied} onCopyPrompt={() => { void copyPrompt(); }} />
       ) : null}
     </div>
   );

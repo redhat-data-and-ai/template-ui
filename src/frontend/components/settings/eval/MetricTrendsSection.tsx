@@ -54,6 +54,7 @@ export function MetricTrendsSection({ data }: MetricTrendsSectionProps) {
         </p>
         <div className="flex rounded-md border border-border overflow-hidden text-xs">
           <button
+            type="button"
             onClick={() => setView('cards')}
             className={cn(
               'px-3 py-1 font-medium transition-colors',
@@ -65,6 +66,7 @@ export function MetricTrendsSection({ data }: MetricTrendsSectionProps) {
             Cards
           </button>
           <button
+            type="button"
             onClick={() => setView('chart')}
             className={cn(
               'px-3 py-1 font-medium transition-colors border-l border-border',

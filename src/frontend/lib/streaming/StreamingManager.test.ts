@@ -511,3 +511,199 @@ it('rejects unkeyed resumes before cancelling or sending a request', async () =>
   await expect(manager.stream({...BASE_REQUEST,resume:true},makeCallbacks())).rejects.toThrow('interrupt ID');
   expect(cancel).not.toHaveBeenCalled();
 });
+
+describe('StreamingManager event dispatch and edge cases', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const sse = (payload: unknown) => `data: ${JSON.stringify(payload)}\n\n`;
+
+  it('dispatches draft_discard, message, mcp_status and metadata events', async () => {
+    const body =
+      sse({ type: 'draft_discard', chunk_id: 1 }) +
+      sse({ type: 'message', content: { type: 'ai', content: 'full' }, chunk_id: 2 }) +
+      'event: mcp_status\n' + sse({ tool: 'search', status: 'running' }) +
+      sse({ type: 'metadata', content: { run_id: 'r', trace_id: 't', thread_id: 'th' } }) +
+      'data: [DONE]\n\n';
+    vi.mocked(fetch).mockResolvedValueOnce(makeStreamResponse(body));
+    const onDraftDiscard = vi.fn();
+    const callbacks = makeCallbacks({ onDraftDiscard });
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+
+    expect(onDraftDiscard).toHaveBeenCalledOnce();
+    expect(callbacks.onMessage).toHaveBeenCalledWith({ type: 'ai', content: 'full' });
+    expect(callbacks.onMcpStatus).toHaveBeenCalledWith({ tool: 'search', status: 'running', timestamp: expect.any(Number) });
+    expect(callbacks.onMetadata).toHaveBeenCalledWith({ run_id: 'r', trace_id: 't', thread_id: 'th' });
+    expect(callbacks.onDone).toHaveBeenCalledOnce();
+  });
+
+  it('tolerates missing optional callbacks', async () => {
+    const body =
+      sse({ type: 'draft_discard', chunk_id: 1 }) +
+      sse({ type: 'mcp_status', tool: 'x', status: 'y' }) +
+      sse({ type: 'metadata', content: { run_id: 'r', trace_id: 't', thread_id: 'th' } });
+    vi.mocked(fetch).mockResolvedValueOnce(makeStreamResponse(body));
+    const callbacks = makeCallbacks({ onMcpStatus: undefined, onMetadata: undefined });
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(callbacks.onDone).toHaveBeenCalledOnce();
+  });
+
+  it('ends in error status without onDone when the stream carries an error event', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(makeStreamResponse(sse({ type: 'error', message: 'agent blew up' })));
+    const statuses: string[] = [];
+    const callbacks = makeCallbacks({ onStatusChange: (s) => statuses.push(s) });
+    const manager = new StreamingManager();
+    await manager.stream(BASE_REQUEST, callbacks);
+
+    expect(callbacks.onError).toHaveBeenCalledWith(new Error('agent blew up'));
+    expect(callbacks.onDone).not.toHaveBeenCalled();
+    expect(statuses.at(-1)).toBe('error');
+    expect(manager.getStatus()).toBe('error');
+  });
+
+  it('uses the default agent URL, sends X-Token and default thread ids', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(makeStreamResponse('data: [DONE]\n\n'));
+    await new StreamingManager().stream(
+      { ...BASE_REQUEST, apiUrl: '', threadId: '', token: 'tok' },
+      makeCallbacks(),
+    );
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).toMatch(/\/v1\/stream$/);
+    expect(String(url)).not.toContain('localhost:8080');
+    expect(init!.headers).toEqual({ 'Content-Type': 'application/json', 'X-Token': 'tok' });
+    const body = JSON.parse(init!.body as string);
+    expect(body).toMatchObject({ thread_id: 'default-thread', session_id: 'default-session', message: 'hello' });
+    expect(body.resume).toBeUndefined();
+    expect(body.project_id).toBeUndefined();
+  });
+
+  it('flushes a multi-byte character split across reads', async () => {
+    const bytes = new TextEncoder().encode(sse({ type: 'token', content: 'é', chunk_id: 1 }));
+    const idx = bytes.indexOf(0xc3) + 1;
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(bytes.slice(0, idx));
+        c.enqueue(bytes.slice(idx));
+        c.close();
+      },
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(stream, { status: 200 }));
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(callbacks.onToken).toHaveBeenCalledWith('é', undefined);
+  });
+
+  it('feeds trailing undecoded bytes on stream end', async () => {
+    const enc = new TextEncoder();
+    const head = enc.encode(`${sse({ type: 'token', content: 'a', chunk_id: 1 })}data: x`);
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([...head, 0xc3]));
+        c.close();
+      },
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(stream, { status: 200 }));
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(callbacks.onToken).toHaveBeenCalledWith('a', undefined);
+    expect(callbacks.onDone).toHaveBeenCalledOnce();
+  });
+
+  it('uses the "detail" field from a non-2xx JSON body', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Not allowed' }), { status: 403 }),
+    );
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(vi.mocked(callbacks.onError).mock.calls[0][0]).toMatchObject({ message: 'Not allowed', status: 403 });
+  });
+
+  it('falls back to the generic message when JSON fields are empty', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: '', error: '', detail: '' }), { status: 400 }),
+    );
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(vi.mocked(callbacks.onError).mock.calls[0][0].message).toBe('HTTP error! status: 400');
+  });
+
+  it.each([
+    ['a string', 'plain failure', 'plain failure'],
+    ['an object', { code: 7 }, '{"code":7}'],
+  ])('wraps %s rejection into an Error', async (_label, thrown, expected) => {
+    vi.mocked(fetch).mockRejectedValueOnce(thrown);
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    const err = vi.mocked(callbacks.onError).mock.calls[0][0];
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toBe(expected);
+  });
+
+  it('uses a generic message for an unserializable rejection', async () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    vi.mocked(fetch).mockRejectedValueOnce(circular);
+    const callbacks = makeCallbacks();
+    await new StreamingManager().stream(BASE_REQUEST, callbacks);
+    expect(vi.mocked(callbacks.onError).mock.calls[0][0].message).toBe('Unknown stream error');
+  });
+
+  it('does not mark a superseded aborted stream as cancelled', async () => {
+    const manager = new StreamingManager();
+    let rejectFirst: (e: unknown) => void = () => {};
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const first = makeCallbacks();
+    const p1 = manager.stream(BASE_REQUEST, first);
+    void manager.stream(BASE_REQUEST, makeCallbacks());
+    await Promise.resolve();
+    const abortErr = new Error('aborted');
+    abortErr.name = 'AbortError';
+    rejectFirst(abortErr);
+    await p1;
+    expect(first.onStatusChange).not.toHaveBeenCalledWith('cancelled');
+    expect(first.onError).not.toHaveBeenCalled();
+    manager.cancel();
+  });
+});
+
+describe('StreamingManager resume bookkeeping', () => {
+  it('tracks generations and blocks overlapping approvals', () => {
+    const m = new StreamingManager();
+    const g0 = m.getResumeGeneration();
+    expect(m.canApplyRefresh(g0)).toBe(true);
+
+    m.beginResume();
+    expect(m.getResumeGeneration()).toBe(g0 + 1);
+    expect(m.canApplyRefresh(g0 + 1)).toBe(false);
+    expect(() => m.beginResume()).toThrow('already being submitted');
+
+    m.endResume(true);
+    expect(m.getResumeGeneration()).toBe(g0 + 2);
+    expect(m.canApplyRefresh(g0 + 1)).toBe(false);
+    expect(m.canApplyRefresh(g0 + 2)).toBe(true);
+    expect(() => m.beginResume()).toThrow('Refresh pending approvals');
+
+    m.approvalsRefreshed();
+    expect(() => m.beginResume()).not.toThrow();
+    m.endResume(false);
+  });
+
+  it('refuses to start an approval while a response is streaming', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    const m = new StreamingManager();
+    void m.stream(BASE_REQUEST, makeCallbacks());
+    expect(m.getStatus()).toBe('connecting');
+    expect(() => m.beginResume()).toThrow('Wait for the current response');
+    m.cancel();
+    expect(() => m.beginResume()).not.toThrow();
+    vi.unstubAllGlobals();
+  });
+});

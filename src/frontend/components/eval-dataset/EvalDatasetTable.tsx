@@ -97,12 +97,14 @@ export function EvalDatasetTable({ cases, onEdit, onDelete }: EvalDatasetTablePr
                   {pendingDelete === tc.id ? (
                     <div className="flex items-center gap-1 justify-end">
                       <button
+                        type="button"
                         onClick={() => { onDelete(tc.id); setPendingDelete(null); }}
                         className="px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 hover:bg-red-200 transition-colors"
                       >
                         Delete
                       </button>
                       <button
+                        type="button"
                         onClick={() => setPendingDelete(null)}
                         className="px-2 py-0.5 rounded text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
                       >
@@ -111,10 +113,10 @@ export function EvalDatasetTable({ cases, onEdit, onDelete }: EvalDatasetTablePr
                     </div>
                   ) : (
                     <div className="flex items-center gap-1 justify-end">
-                      <button onClick={() => onEdit(tc.id)} className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors" title="Edit">
+                      <button type="button" onClick={() => onEdit(tc.id)} className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-secondary/50 transition-colors" title="Edit">
                         <Edit className="w-3.5 h-3.5" />
                       </button>
-                      <button onClick={() => setPendingDelete(tc.id)} className="p-1.5 rounded text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors" title="Delete">
+                      <button type="button" onClick={() => setPendingDelete(tc.id)} className="p-1.5 rounded text-muted-foreground hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors" title="Delete">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>

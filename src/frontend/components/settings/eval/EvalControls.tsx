@@ -31,6 +31,7 @@ export function EvalControls({
     <div className="space-y-2">
       <div className="flex items-center gap-4 flex-wrap">
         <button
+          type="button"
           onClick={() => onTrigger(forceMode)}
           disabled={isRunning}
           className="px-5 py-2 rounded-md bg-primary text-white text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
@@ -39,6 +40,7 @@ export function EvalControls({
         </button>
 
         <button
+          type="button"
           onClick={() => window.open(buildAppPath('/eval/dataset'), '_blank', 'noopener')}
           aria-label={hasDataset ? 'Dataset (has test cases)' : 'Dataset'}
           className="flex items-center gap-2 px-4 py-2 rounded-md border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:border-muted-foreground transition-colors"
@@ -61,7 +63,7 @@ export function EvalControls({
             disabled={isRunning}
             className="rounded border-border accent-primary"
           />
-          Force re-run
+          {'Force re-run'}
         </label>
       </div>
 

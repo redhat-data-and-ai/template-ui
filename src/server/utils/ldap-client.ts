@@ -26,12 +26,12 @@ let bindFailedAt = 0;
 let bindPromise: Promise<Client | null> | null = null;
 
 function getCacheTtl(): number {
-  return parseInt(process.env.LDAP_CACHE_TTL_SECONDS || "300", 10) * 1000;
+  return Number.parseInt(process.env.LDAP_CACHE_TTL_SECONDS || "300", 10) * 1000;
 }
 
 function escapeLdapFilter(value: string): string {
   // eslint-disable-next-line no-control-regex
-  return value.replace(/[\\*()\x00]/g, (c) => `\\${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return value.replace(/[\\*()\x00]/g, (c) => `\\${c.codePointAt(0)!.toString(16).padStart(2, "0")}`);
 }
 
 function deriveBaseDn(ldapUrl: string): string {
@@ -70,6 +70,33 @@ function getMemberAttrs(): string[] {
   return ["member", "uniqueMember", "memberUid"];
 }
 
+/** Build TLS options for the LDAP client. Returns null if the CA cert cannot be read (bind must abort). */
+function buildTlsOptions(): Record<string, unknown> | null {
+  const tlsOptions: Record<string, unknown> = {};
+  if (process.env.LDAP_CA_CERT) {
+    try {
+      tlsOptions.ca = fs.readFileSync(process.env.LDAP_CA_CERT);
+    } catch (err) {
+      console.error("[LDAP] Failed to read LDAP_CA_CERT: %s — aborting bind", (err as Error).message);
+      return null;
+    }
+  }
+  return tlsOptions;
+}
+
+/** Map a bind error to its cooldown and log reason. */
+function classifyBindError(err: unknown): { cooldown: number; reason: string } {
+  const code = (err as { status?: number }).status;
+  const msg = (err as Error).message || "";
+  if (code === 49 || msg.includes("invalidCredentials")) {
+    return { cooldown: COOLDOWN_INVALID_CREDENTIALS_MS, reason: "invalid credentials" };
+  }
+  if (code === 53 || msg.includes("unwillingToPerform")) {
+    return { cooldown: COOLDOWN_ACCOUNT_LOCKED_MS, reason: "account locked" };
+  }
+  return { cooldown: COOLDOWN_TRANSIENT_MS, reason: "connection error" };
+}
+
 async function doBind(): Promise<Client | null> {
   const ldapUrl = process.env.LDAP_URL;
   if (!ldapUrl) return null;
@@ -81,16 +108,9 @@ async function doBind(): Promise<Client | null> {
   const password = process.env.LDAP_PASSWORD || "";
   const bindDn = getBindDn();
   const connectTimeout =
-    parseInt(process.env.LDAP_CONNECT_TIMEOUT || "10", 10) * 1000;
-  const tlsOptions: Record<string, unknown> = {};
-  if (process.env.LDAP_CA_CERT) {
-    try {
-      tlsOptions.ca = fs.readFileSync(process.env.LDAP_CA_CERT);
-    } catch (err) {
-      console.error("[LDAP] Failed to read LDAP_CA_CERT: %s — aborting bind", (err as Error).message);
-      return null;
-    }
-  }
+    Number.parseInt(process.env.LDAP_CONNECT_TIMEOUT || "10", 10) * 1000;
+  const tlsOptions = buildTlsOptions();
+  if (!tlsOptions) return null;
 
   console.info("[LDAP] Attempting bind — url=%s group_search_base=%s", ldapUrl, getGroupSearchBase());
 
@@ -105,21 +125,7 @@ async function doBind(): Promise<Client | null> {
     } catch (err) {
       try { await client.unbind(); } catch { /* ignore — connection may already be closed */ }
 
-      const code = (err as { status?: number }).status;
-      const msg = (err as Error).message || "";
-      let cooldown: number;
-      let reason: string;
-
-      if (code === 49 || msg.includes("invalidCredentials")) {
-        cooldown = COOLDOWN_INVALID_CREDENTIALS_MS;
-        reason = "invalid credentials";
-      } else if (code === 53 || msg.includes("unwillingToPerform")) {
-        cooldown = COOLDOWN_ACCOUNT_LOCKED_MS;
-        reason = "account locked";
-      } else {
-        cooldown = COOLDOWN_TRANSIENT_MS;
-        reason = "connection error";
-      }
+      const { cooldown, reason } = classifyBindError(err);
 
       const isAuthError = cooldown > COOLDOWN_TRANSIENT_MS;
       const isLastAttempt = attempt === 1 || isAuthError;
@@ -177,7 +183,7 @@ async function cacheGet(key: string): Promise<boolean | null> {
 }
 
 async function cacheSet(key: string, value: boolean): Promise<void> {
-  const ttlSeconds = parseInt(
+  const ttlSeconds = Number.parseInt(
     process.env.LDAP_CACHE_TTL_SECONDS || "300",
     10,
   );
@@ -190,6 +196,42 @@ async function cacheSet(key: string, value: boolean): Promise<void> {
     }
   }
   memoryCache.set(key, { result: value, ts: Date.now() });
+}
+
+function memberToString(member: unknown): string {
+  if (typeof member === "string") return member;
+  if (member instanceof Buffer) return member.toString("utf-8");
+  return String(member);
+}
+
+/** True if any of the given member attribute values on any entry match the user (bare id or `<userAttr>=<id>,...` DN). */
+function entriesContainUser(
+  searchEntries: Record<string, unknown>[],
+  memberAttrs: string[],
+  userId: string,
+  userAttr: string,
+): boolean {
+  const userLower = userId.toLowerCase();
+  const dnPrefix = `${userAttr}=${userLower},`;
+  return searchEntries.some((entry) =>
+    memberAttrs.some((attr) => {
+      const values = entry[attr];
+      if (!values) return false;
+      const memberList = Array.isArray(values) ? values : [values];
+      return memberList.some((member) => {
+        const memberLower = memberToString(member).toLowerCase();
+        return memberLower === userLower || memberLower.startsWith(dnPrefix);
+      });
+    }),
+  );
+}
+
+/** After a search failure, tear down the shared client if it is still the one that failed. */
+async function dropFailedClient(client: Client): Promise<void> {
+  if (ldapClient !== client) return;
+  try { await client.unbind(); } catch { /* ignore */ }
+  ldapClient = null;
+  bindFailed = true;
 }
 
 /** Check if a user belongs to an LDAP group. Results are cached in Redis (with in-memory fallback) for LDAP_CACHE_TTL_SECONDS. */
@@ -217,33 +259,7 @@ export async function isUserInGroup(
         attributes: memberAttrs,
       });
 
-      let found = false;
-      for (const entry of searchEntries) {
-        for (const attr of memberAttrs) {
-          const values = entry[attr];
-          if (!values) continue;
-          const memberList = Array.isArray(values) ? values : [values];
-          for (const member of memberList) {
-            const memberStr =
-              typeof member === "string"
-                ? member
-                : member instanceof Buffer
-                  ? member.toString("utf-8")
-                  : String(member);
-            const memberLower = memberStr.toLowerCase();
-            const userLower = userId.toLowerCase();
-            if (
-              memberLower === userLower ||
-              memberLower.startsWith(`${userAttr}=${userLower},`)
-            ) {
-              found = true;
-              break;
-            }
-          }
-          if (found) break;
-        }
-        if (found) break;
-      }
+      const found = entriesContainUser(searchEntries, memberAttrs, userId, userAttr);
 
       await cacheSet(cacheKey, found);
       return found;
@@ -252,11 +268,7 @@ export async function isUserInGroup(
         `[LDAP] Search failed for group ${groupCn}:`,
         (err as Error).message,
       );
-      if (ldapClient === client) {
-        try { await client.unbind(); } catch { /* ignore */ }
-        ldapClient = null;
-        bindFailed = true;
-      }
+      await dropFailedClient(client);
       if (attempt === 0) {
         console.warn("[LDAP] Retrying with fresh connection");
         continue;

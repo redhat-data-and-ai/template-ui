@@ -37,7 +37,7 @@ import {
 } from "../types/mcp-apps";
 import type { RootState } from "../redux/store";
 import { selectTheme } from "../redux/slices/userSettings";
-import { useChatActions } from "../contexts/ChatActionsContext";
+import { useChatActions, type ChatActions } from "../contexts/ChatActionsContext";
 
 export interface McpAppHostProps {
   mcpApp: McpAppDescriptor;
@@ -229,7 +229,7 @@ function downloadEmbeddedResource(resource: {
       throw new McpError(ErrorCode.InvalidParams, "download blob is not valid base64");
     }
     const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.codePointAt(i) ?? 0;
     blob = new Blob([bytes], { type: mime });
   } else {
     throw new McpError(ErrorCode.InvalidParams, "download content missing text/blob");
@@ -243,6 +243,103 @@ function downloadEmbeddedResource(resource: {
   a.remove();
   // Defer revoke so navigation/download can start before the object URL is invalidated.
   queueMicrotask(() => URL.revokeObjectURL(url));
+}
+
+type EmbeddedResource = {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+};
+
+function handleUpdateModelContext(
+  request: JSONRPCRequest,
+  chatActions: ChatActions | null,
+): Record<string, never> {
+  if (!chatActions) {
+    console.warn(
+      "[McpAppHost] ui/update-model-context ignored — ChatActions not available",
+    );
+    throw new McpError(ErrorCode.InternalError, "Host chat actions unavailable");
+  }
+  const params = (request.params ?? {}) as {
+    content?: unknown[];
+    structuredContent?: Record<string, unknown>;
+  };
+  chatActions.setMcpModelContext({
+    content: params.content,
+    structuredContent: params.structuredContent,
+  });
+  return {};
+}
+
+async function downloadResourceLink(server: string, uri: string): Promise<void> {
+  const data = await readMcpAppResource(server, uri);
+  const resource = data.contents?.[0];
+  if (!resource || typeof resource !== "object") {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      `resource_link read returned no contents for ${uri}`,
+    );
+  }
+  downloadEmbeddedResource({
+    uri: typeof resource.uri === "string" ? resource.uri : uri,
+    mimeType: typeof resource.mimeType === "string" ? resource.mimeType : undefined,
+    text: typeof resource.text === "string" ? resource.text : undefined,
+    blob: typeof resource.blob === "string" ? resource.blob : undefined,
+  });
+}
+
+async function downloadContentItem(item: Record<string, unknown>, server: string): Promise<void> {
+  if (item?.type === "resource" && item.resource && typeof item.resource === "object") {
+    downloadEmbeddedResource(item.resource as EmbeddedResource);
+    return;
+  }
+  if (item?.type === "resource_link" && typeof item.uri === "string" && item.uri) {
+    await downloadResourceLink(server, item.uri);
+    return;
+  }
+  throw new McpError(
+    ErrorCode.InvalidParams,
+    "Unsupported download content type (expected resource or resource_link)",
+  );
+}
+
+async function handleDownloadFile(
+  request: JSONRPCRequest,
+  server: string,
+): Promise<{ isError: true } | Record<string, never>> {
+  const params = (request.params ?? {}) as {
+    contents?: Array<Record<string, unknown>>;
+  };
+  const contents = Array.isArray(params.contents) ? params.contents : [];
+  if (contents.length === 0) {
+    throw new McpError(ErrorCode.InvalidParams, "download contents required");
+  }
+  const summary = summarizeDownloadContents(contents);
+  if (
+    !confirmHostAction(
+      `Download file${contents.length === 1 ? "" : "s"} from this app?\n\n${summary}`,
+    )
+  ) {
+    // Soft deny — same contract as ui/open-link (bench expects isError, not -32600).
+    return { isError: true };
+  }
+  for (const item of contents) {
+    await downloadContentItem(item, server);
+  }
+  return {};
+}
+
+async function handleToolsList(request: JSONRPCRequest, server: string) {
+  const cursor = (request.params as { cursor?: string } | undefined)?.cursor;
+  const data = await listMcpAppTools(server, cursor);
+  return {
+    tools: data.tools ?? [],
+    ...(typeof data.nextCursor === "string" && data.nextCursor
+      ? { nextCursor: data.nextCursor }
+      : {}),
+  };
 }
 
 /**
@@ -630,75 +727,11 @@ export function McpAppHost({
   const onFallbackRequest = useCallback(
     async (request: JSONRPCRequest) => {
       if (request.method === "ui/update-model-context") {
-        if (!chatActions) {
-          console.warn(
-            "[McpAppHost] ui/update-model-context ignored — ChatActions not available",
-          );
-          throw new McpError(ErrorCode.InternalError, "Host chat actions unavailable");
-        }
-        const params = (request.params ?? {}) as {
-          content?: unknown[];
-          structuredContent?: Record<string, unknown>;
-        };
-        chatActions.setMcpModelContext({
-          content: params.content,
-          structuredContent: params.structuredContent,
-        });
-        return {};
+        return handleUpdateModelContext(request, chatActions);
       }
 
       if (request.method === "ui/download-file") {
-        const params = (request.params ?? {}) as {
-          contents?: Array<Record<string, unknown>>;
-        };
-        const contents = Array.isArray(params.contents) ? params.contents : [];
-        if (contents.length === 0) {
-          throw new McpError(ErrorCode.InvalidParams, "download contents required");
-        }
-        const summary = summarizeDownloadContents(contents);
-        if (
-          !confirmHostAction(
-            `Download file${contents.length === 1 ? "" : "s"} from this app?\n\n${summary}`,
-          )
-        ) {
-          // Soft deny — same contract as ui/open-link (bench expects isError, not -32600).
-          return { isError: true };
-        }
-        for (const item of contents) {
-          if (item?.type === "resource" && item.resource && typeof item.resource === "object") {
-            downloadEmbeddedResource(
-              item.resource as {
-                uri?: string;
-                mimeType?: string;
-                text?: string;
-                blob?: string;
-              },
-            );
-            continue;
-          }
-          if (item?.type === "resource_link" && typeof item.uri === "string" && item.uri) {
-            const data = await readMcpAppResource(mcpApp.server, item.uri);
-            const resource = data.contents?.[0];
-            if (!resource || typeof resource !== "object") {
-              throw new McpError(
-                ErrorCode.InvalidParams,
-                `resource_link read returned no contents for ${item.uri}`,
-              );
-            }
-            downloadEmbeddedResource({
-              uri: typeof resource.uri === "string" ? resource.uri : item.uri,
-              mimeType: typeof resource.mimeType === "string" ? resource.mimeType : undefined,
-              text: typeof resource.text === "string" ? resource.text : undefined,
-              blob: typeof resource.blob === "string" ? resource.blob : undefined,
-            });
-            continue;
-          }
-          throw new McpError(
-            ErrorCode.InvalidParams,
-            "Unsupported download content type (expected resource or resource_link)",
-          );
-        }
-        return {};
+        return handleDownloadFile(request, mcpApp.server);
       }
 
       // Only inline is implemented; still answer so Views do not get MethodNotFound.
@@ -707,14 +740,7 @@ export function McpAppHost({
       }
 
       if (request.method === "tools/list") {
-        const cursor = (request.params as { cursor?: string } | undefined)?.cursor;
-        const data = await listMcpAppTools(mcpApp.server, cursor);
-        return {
-          tools: data.tools ?? [],
-          ...(typeof data.nextCursor === "string" && data.nextCursor
-            ? { nextCursor: data.nextCursor }
-            : {}),
-        };
+        return handleToolsList(request, mcpApp.server);
       }
 
       throw new McpError(ErrorCode.MethodNotFound, `No handler for method: ${request.method}`);

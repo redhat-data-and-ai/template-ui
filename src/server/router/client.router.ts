@@ -12,16 +12,23 @@ import {
 } from "../utils/mcp-apps-csp.js";
 
 const BUILD_VERSION = Date.now().toString(36);
-const basePath = (process.env.BASE_PATH || "").replace(/\/+$/, "");
+/** Remove trailing "/" characters (linear; avoids a backtracking regex). */
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
+const basePath = stripTrailingSlashes(process.env.BASE_PATH || "");
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function escapeHtml(str: string): string {
   return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+    .replaceAll(/&/g, "&amp;")
+    .replaceAll(/</g, "&lt;")
+    .replaceAll(/>/g, "&gt;")
+    .replaceAll(/"/g, "&quot;")
+    .replaceAll(/'/g, "&#39;");
 }
 
 function headerValue(request: FastifyRequest, name: string): string | undefined {

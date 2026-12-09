@@ -80,6 +80,7 @@ export function FullReportModal({ result, prevScore, onClose }: FullReportModalP
             Agent Evaluation Report
           </h2>
           <button
+            type="button"
             onClick={onClose}
             className="text-muted-foreground hover:text-foreground text-lg leading-none cursor-pointer"
           >
