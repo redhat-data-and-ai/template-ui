@@ -58,7 +58,11 @@ async function wfFetch(path: string, init?: RequestInit): Promise<Response> {
   if (needsContentType) {
     headers['Content-Type'] = 'application/json';
   }
-  return fetch(path, { ...init, headers });
+  const response = await fetch(path, { ...init, headers, credentials: 'include' });
+  if (response.status === 401) {
+    window.location.href = '/auth/refresh';
+  }
+  return response;
 }
 
 async function checkToolError(res: Response, fallback: string): Promise<void> {
@@ -97,6 +101,7 @@ export interface WorkflowDetail {
   retries: number;
   auto_approve: boolean;
   paused: boolean;
+  notification?: NotificationConfig;
 }
 
 export async function getWorkflow(id: string): Promise<WorkflowDetail> {

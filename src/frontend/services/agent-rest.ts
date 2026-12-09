@@ -170,7 +170,7 @@ export async function getAllThreadsByUserId(userId: string): Promise<Thread[]> {
       headers: getAuthHeaders(),
       body: JSON.stringify({
         metadata: { user_identity: userId },
-        limit: 50,
+        limit: 500,
       }),
     });
   } catch {
