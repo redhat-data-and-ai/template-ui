@@ -218,7 +218,7 @@ function SidebarComponent({
         </button>
         <button
           type="button"
-          onClick={(e) => { e.stopPropagation(); onDeleteChat(chat.id); }}
+          onClick={(e) => { e.stopPropagation(); setDeletingChatId(chat.id); }}
           className="absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded hover:bg-destructive/20 hover:text-destructive transition-opacity"
           aria-label={`Delete workflow run ${formatRunTime(chat.timestamp)}`}
         >
@@ -598,7 +598,7 @@ function SidebarComponent({
                         <Workflow className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
                         <span className="truncate font-medium">{name}</span>
                         <span className="text-xs text-muted-foreground shrink-0">
-                          {wfChats.length}
+                          {wfChats.length >= 20 ? '20+' : wfChats.length}
                         </span>
                       </div>
                     </div>

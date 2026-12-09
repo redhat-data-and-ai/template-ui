@@ -622,7 +622,8 @@ function CreateModal({ onClose, onCreated, editMode }: {
     return Number.isNaN(n) ? fallback : n;
   };
 
-  const isValidEmail = (email: string): boolean => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim());
+  const isValidEmail = (email: string): boolean =>
+    /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim()) && !/\.\./.test(email.trim().split('@')[0]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
