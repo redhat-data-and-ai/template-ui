@@ -124,10 +124,11 @@ async function routes(fastify: FastifyInstance) {
 
         (request as any).session.token = newAccessToken.token;
 
-        return reply.send({
-          message: "RefreshedToken",
-          token: newAccessToken.token,
-        });
+        const isXhr = request.headers['sec-fetch-dest'] === 'empty'
+          || request.headers['x-requested-with'] === 'XMLHttpRequest';
+        return reply.send(isXhr
+          ? { message: "RefreshedToken", token: newAccessToken.token }
+          : { message: "RefreshedToken" });
       } catch (refreshError) {
         fastify.log.error({ err: refreshError }, 'Token refresh failed');
         return reply.code(401).send({ message: "RefreshFailed" });

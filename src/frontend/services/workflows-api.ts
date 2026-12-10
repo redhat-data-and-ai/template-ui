@@ -60,7 +60,13 @@ async function wfFetch(path: string, init?: RequestInit): Promise<Response> {
   }
   const response = await fetch(path, { ...init, headers, credentials: 'include' });
   if (response.status === 401) {
-    window.location.href = buildAppPath('/auth/refresh');
+    try {
+      const refreshRes = await fetch(buildAppPath('/auth/refresh'), { credentials: 'include' });
+      if (refreshRes.ok) {
+        return fetch(path, { ...init, headers, credentials: 'include' });
+      }
+    } catch { /* network error — fall through to login redirect */ }
+    window.location.href = buildAppPath('/auth/login');
   }
   return response;
 }

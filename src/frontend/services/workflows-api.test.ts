@@ -138,13 +138,30 @@ describe('workflows-api requests', () => {
       });
     });
 
-    it('redirects to the auth refresh endpoint under the base path', async () => {
+    it('silently refreshes the token and retries the original request on success', async () => {
       setBasePath('/preprod/org/agent');
-      respondWith(401, {});
+      const workflows = [{ id: 'a', name: 'A', status: 'active' }];
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(mockResponse(401, {}))
+        .mockResolvedValueOnce(mockResponse(200, {}))
+        .mockResolvedValueOnce(mockResponse(200, workflows));
+
+      const result = await listWorkflows();
+
+      expect(result).toEqual(workflows);
+      const calls = vi.mocked(fetch).mock.calls;
+      expect(calls[1][0]).toBe('/preprod/org/agent/auth/refresh');
+    });
+
+    it('redirects to login when silent refresh fails', async () => {
+      setBasePath('/preprod/org/agent');
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(mockResponse(401, {}))
+        .mockResolvedValueOnce(mockResponse(401, {}));
 
       await expect(listWorkflows()).rejects.toThrow('Failed to load schedules (HTTP 401)');
 
-      expect(globalThis.location.href).toBe('/preprod/org/agent/auth/refresh');
+      expect(globalThis.location.href).toBe('/preprod/org/agent/auth/login');
     });
   });
 
