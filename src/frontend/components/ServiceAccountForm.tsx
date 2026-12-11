@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '@patternfly/react-core';
+import { DisclaimerText } from './DisclaimerText';
 import { registerServiceAccount, rotateServiceAccount } from '../services/service-accounts-api';
 
 function formText(data: FormData, field: string): string {
@@ -12,8 +13,10 @@ function submitLabel(busy: boolean, account?: string): string {
   return account ? 'Save credentials' : 'Create account';
 }
 
-export function ServiceAccountForm({ account, onSaved, onCancel }: Readonly<{
+export function ServiceAccountForm({ account, disclaimer, onSaved, onCancel }: Readonly<{
   account?: string;
+  /** Notice shown above the fields when creating an account. Blank shows nothing. */
+  disclaimer?: string;
   onSaved: (name: string) => void;
   onCancel: () => void;
 }>) {
@@ -40,6 +43,7 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: Readonly<{
     }
   }
 
+  const notice = account ? '' : disclaimer?.trim() ?? '';
   const input = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-5 text-foreground';
 
   return (
@@ -47,6 +51,11 @@ export function ServiceAccountForm({ account, onSaved, onCancel }: Readonly<{
       <div className="border-b border-border px-5 py-4 sm:px-6">
         <h2 className="text-base font-semibold leading-6">{account ? `Rotate credentials for ${account}` : 'Create service account'}</h2>
       </div>
+      {notice && (
+        <div className="border-b border-border px-5 py-4 sm:px-6">
+          <DisclaimerText text={notice} testId="service-account-disclaimer" />
+        </div>
+      )}
       <div className="grid gap-5 px-5 py-5 sm:px-6">
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <label className="grid gap-2 text-sm font-medium">

@@ -96,4 +96,22 @@ describe('ServiceAccountForm', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+  it('shows the disclaimer between the heading and the fields when creating an account', () => {
+    render(<ServiceAccountForm disclaimer={'  Use a dedicated account.  '} onSaved={onSaved} onCancel={onCancel} />);
+
+    const notice = screen.getByTestId('service-account-disclaimer');
+    expect(notice).toHaveTextContent('Use a dedicated account.');
+    expect(screen.getByRole('heading', { name: 'Create service account' }).compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notice.compareDocumentPosition(screen.getByLabelText('Service account username')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([undefined, '', '   \n '])('shows no disclaimer when it is blank (%j)', (disclaimer) => {
+    render(<ServiceAccountForm disclaimer={disclaimer} onSaved={onSaved} onCancel={onCancel} />);
+    expect(screen.queryByTestId('service-account-disclaimer')).toBeNull();
+  });
+
+  it('does not show the disclaimer when rotating credentials', () => {
+    render(<ServiceAccountForm account="reports" disclaimer="Use a dedicated account." onSaved={onSaved} onCancel={onCancel} />);
+    expect(screen.queryByTestId('service-account-disclaimer')).toBeNull();
+  });
 });

@@ -701,14 +701,19 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   const checkboxClass = "w-4 h-4 rounded border-border bg-background text-primary focus:ring-primary/40 accent-primary";
 
   if (creatingAccount) {
+    const disclaimer = window.APP_DATA?.serviceAccountDisclaimer?.trim() ?? '';
+    // With a disclaimer the dialog grows with the text, from the usual 32rem up to 48rem.
+    const width = disclaimer
+      ? 'w-fit min-w-[min(32rem,calc(100%_-_2rem))] max-w-[min(48rem,calc(100%_-_2rem))]'
+      : 'w-[calc(100%_-_2rem)] max-w-lg';
     return (
       <dialog
         aria-label="Create service account"
-        className="fixed inset-0 m-auto max-h-[85vh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+        className={`fixed inset-0 m-auto max-h-[85vh] ${width} overflow-y-auto rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm`}
         ref={dialog => { if (dialog && !dialog.open) dialog.showModal(); }}
         onClose={() => setCreatingAccount(false)}
       >
-        <ServiceAccountForm onCancel={() => setCreatingAccount(false)} onSaved={account => {
+        <ServiceAccountForm disclaimer={disclaimer} onCancel={() => setCreatingAccount(false)} onSaved={account => {
           setAccounts(current => current.includes(account) ? current : [...current, account].sort(compareCodeUnits));
           setSa(account);
           setAccountsError('');

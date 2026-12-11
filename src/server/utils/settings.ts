@@ -70,6 +70,11 @@ interface AnnouncementConfig {
   type: string;
 }
 
+interface ServiceAccountConfig {
+  /** Shown in the Create service account dialog. Empty hides it. */
+  disclaimer: string;
+}
+
 interface ServerConfig {
   host: string;
   port: number;
@@ -139,6 +144,7 @@ export interface UISettings {
   platform: PlatformConfig;
   /** Home-page quick prompts. Empty means the UI uses its built-in prompts. */
   quick_prompts: string[];
+  service_account: ServiceAccountConfig;
 }
 
 const DEFAULTS: UISettings = {
@@ -230,6 +236,9 @@ const DEFAULTS: UISettings = {
     },
   },
   quick_prompts: [],
+  service_account: {
+    disclaimer: "",
+  },
 };
 
 function deepMerge<T extends Record<string, unknown>>(
@@ -382,6 +391,19 @@ function validateConfig(config: UISettings): void {
     }
     return text;
   });
+
+  const serviceAccount: unknown = config.service_account;
+  if (serviceAccount === null || serviceAccount === undefined) {
+    config.service_account = { ...DEFAULTS.service_account };
+  } else if (typeof serviceAccount !== "object" || Array.isArray(serviceAccount)) {
+    throw new Error("Config validation error: service_account must be a mapping");
+  }
+  const disclaimer: unknown = config.service_account.disclaimer;
+  if (disclaimer === null || disclaimer === undefined) {
+    config.service_account.disclaimer = "";
+  } else if (typeof disclaimer !== "string") {
+    throw new Error("Config validation error: service_account.disclaimer must be a string");
+  }
 }
 
 function applyEnvOverrides(config: UISettings): void {

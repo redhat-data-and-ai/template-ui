@@ -403,4 +403,45 @@ quick_prompts:
       "Config validation error: quick_prompts entries must be non-empty strings",
     );
   });
+  it("defaults service_account.disclaimer to an empty string", () => {
+    writeFileSync(testConfigPath, `branding:\n  title: "Test"\n`);
+    process.env.UI_CONFIG_PATH = testConfigPath;
+
+    expect(getSettings().service_account).toEqual({ disclaimer: "" });
+  });
+
+  it("treats a bare service_account key or null disclaimer as empty", () => {
+    writeFileSync(testConfigPath, `service_account:\n`);
+    process.env.UI_CONFIG_PATH = testConfigPath;
+    expect(getSettings().service_account.disclaimer).toBe("");
+
+    resetSettings();
+    writeFileSync(testConfigPath, `service_account:\n  disclaimer:\n`);
+    expect(getSettings().service_account.disclaimer).toBe("");
+  });
+
+  it("loads a multi-line service_account.disclaimer", () => {
+    const yaml = `
+service_account:
+  disclaimer: |
+    Line one.
+    Line two.
+`;
+    writeFileSync(testConfigPath, yaml);
+    process.env.UI_CONFIG_PATH = testConfigPath;
+
+    expect(getSettings().service_account.disclaimer).toBe("Line one.\nLine two.\n");
+  });
+
+  it.each([
+    ["service_account: [a]\n", "Config validation error: service_account must be a mapping"],
+    ["service_account: text\n", "Config validation error: service_account must be a mapping"],
+    ["service_account:\n  disclaimer: 42\n", "Config validation error: service_account.disclaimer must be a string"],
+    ["service_account:\n  disclaimer: [a]\n", "Config validation error: service_account.disclaimer must be a string"],
+  ])("rejects an invalid service_account value (%j)", (yaml, message) => {
+    writeFileSync(testConfigPath, yaml);
+    process.env.UI_CONFIG_PATH = testConfigPath;
+
+    expect(() => getSettings()).toThrow(message);
+  });
 });
