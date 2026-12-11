@@ -28,6 +28,8 @@ export interface AppData {
   userRole?: 'owners' | 'admins' | 'builders' | 'users' | null;
   /** From settings.yaml `quick_prompts`. Empty or absent uses the built-in prompts. */
   quickPrompts?: string[];
+  /** From settings.yaml `service_account.disclaimer`. Empty or absent shows nothing. */
+  serviceAccountDisclaimer?: string;
 }
 
 // Extend the Window interface to include USER_DATA and APP_DATA

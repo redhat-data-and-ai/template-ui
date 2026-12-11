@@ -32,6 +32,12 @@ quick_prompts:
   - Write a query to find anomalies
   - Summarize the key findings from this data
 
+service_account:
+  # Notice shown at the top of the Create service account dialog. Leave empty to show nothing.
+  # Supports "- " bullets and [text](https://...) links; raw HTML is ignored.
+  # A platform such as agent-engine can set this at deploy time.
+  disclaimer: ""
+
 platform:
   opa:
     enabled: false

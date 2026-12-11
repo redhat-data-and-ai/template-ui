@@ -147,6 +147,7 @@ afterEach(() => {
   vi.resetAllMocks();
   if (!showModal) Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   window.APP_DATA.userRole = null;
+  delete window.APP_DATA.serviceAccountDisclaimer;
 });
 
 describe('schedule list', () => {
@@ -719,5 +720,24 @@ describe('create schedule form', () => {
     form = await registerAccount('beta');
     expect(optionNames(form)).toEqual(['Select a service account', 'Zeta', 'alpha', 'beta']);
     expect(within(form).getByRole('combobox', { name: /Service Account/ })).toHaveValue('beta');
+  });
+  it('keeps the service account dialog at its usual width without a disclaimer', async () => {
+    window.APP_DATA.userRole = 'builders';
+    await openCreateForm();
+    const accountDialog = openAccountForm();
+
+    expect(accountDialog).toHaveClass('max-w-lg');
+    expect(within(accountDialog).queryByTestId('service-account-disclaimer')).toBeNull();
+  });
+
+  it('shows the configured disclaimer and lets the service account dialog grow with it', async () => {
+    window.APP_DATA.userRole = 'builders';
+    window.APP_DATA.serviceAccountDisclaimer = 'Use a dedicated account.';
+    await openCreateForm();
+    const accountDialog = openAccountForm();
+
+    expect(within(accountDialog).getByTestId('service-account-disclaimer')).toHaveTextContent('Use a dedicated account.');
+    expect(accountDialog).toHaveClass('w-fit');
+    expect(accountDialog).not.toHaveClass('max-w-lg');
   });
 });

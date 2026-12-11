@@ -156,6 +156,7 @@ async function routes(fastify: FastifyInstance) {
       branding: cfg.branding,
       features: cfg.features,
       quickPrompts: cfg.quick_prompts,
+      serviceAccountDisclaimer: cfg.service_account.disclaimer.trim(),
       userRole: (session as { role?: string | null }).role ?? null,
     };
 

@@ -128,6 +128,28 @@ Each entry must be a non-empty string. The server validates the list at startup.
 
 ---
 
+### `service_account`
+
+A notice shown at the top of the **Create service account** dialog on the Workflows page, between the title and the username field. The default is an empty string, which shows nothing. A deploying platform (for example agent-engine, through `runtime.ui.config`) can set the wording per deployment.
+
+```yaml
+service_account:
+  disclaimer: |
+    - Service accounts run scheduled workflows on your behalf.
+    - Request one from the [service account form](https://example.com/request).
+```
+
+The value must be a string. It supports a small Markdown subset:
+
+- paragraphs (line breaks inside a paragraph are kept)
+- `- ` bullet lists and `1.` numbered lists
+- `**bold**`, `*italic*`, and `` `code` ``
+- links, as `[text](https://...)` or a bare `https://` URL. Links open in a new tab. Only `http` and `https` links are clickable; other schemes render as plain text.
+
+Raw HTML, images, headings, and tables are not rendered. The dialog widens to fit the text, up to 48rem. A refresh after the file changes is enough; the server re-reads the file within about 5 seconds and the next page load shows the new text.
+
+---
+
 ### `security`
 
 Security hardening. Changes to `rate_limit`, `session`, and `helmet` require a **server restart** to take effect.
