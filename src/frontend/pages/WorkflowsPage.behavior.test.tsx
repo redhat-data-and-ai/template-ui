@@ -441,7 +441,7 @@ describe('edit schedule', () => {
       on_success: false,
       on_failure: true,
       on_timeout: false,
-      on_approval: true,
+      on_approval: false,
       channels: ['email'],
       email_recipients: 'team@acme.com',
     },
@@ -482,7 +482,7 @@ describe('edit schedule', () => {
         on_success: false,
         on_failure: true,
         on_timeout: false,
-        on_approval: true,
+        on_approval: false,
         channels: ['email'],
         email_recipients: 'team@acme.com',
       },
@@ -636,7 +636,7 @@ describe('create schedule form', () => {
     fireEvent.click(within(dialog).getByLabelText('Success'));
     fireEvent.click(within(dialog).getByLabelText('Failure'));
     fireEvent.click(within(dialog).getByLabelText('Timeout'));
-    fireEvent.click(within(dialog).getByLabelText('Approval needed'));
+    // Approval needed checkbox removed (hidden until HITL flow implemented)
     fireEvent.click(within(dialog).getByLabelText('In-App Notifications'));
     fireEvent.click(within(dialog).getByLabelText('Email'));
     const recipients = within(dialog).getByLabelText(/Recipients/);
@@ -660,7 +660,7 @@ describe('create schedule form', () => {
         on_success: false,
         on_failure: false,
         on_timeout: false,
-        on_approval: true,
+        on_approval: false,
         channels: ['email'],
         email_recipients: '"a..b"@acme.com, team@acme.com',
       },

@@ -618,7 +618,8 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   const [notifySuccess, setNotifySuccess] = useState(editNotif?.on_success ?? true);
   const [notifyFailure, setNotifyFailure] = useState(editNotif?.on_failure ?? true);
   const [notifyTimeout, setNotifyTimeout] = useState(editNotif?.on_timeout ?? true);
-  const [notifyApproval, setNotifyApproval] = useState(editNotif?.on_approval ?? false);
+  // Approval notification hidden until HITL approval flow is implemented
+  const notifyApproval = false;
 
   const [emailEnabled, setEmailEnabled] = useState(editChannels.includes('email'));
   const [emailRecipients, setEmailRecipients] = useState(editNotif?.email_recipients ?? '');
@@ -876,9 +877,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                       <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
                         <input type="checkbox" checked={notifyTimeout} onChange={(e) => setNotifyTimeout(e.target.checked)} className={checkboxClass} /> Timeout
                       </label>
-                      <label className="flex items-center gap-2 text-xs text-foreground/80 cursor-pointer">
-                        <input type="checkbox" checked={notifyApproval} onChange={(e) => setNotifyApproval(e.target.checked)} className={checkboxClass} /> Approval needed
-                      </label>
+                      {/* Approval notification hidden until HITL approval flow is implemented */}
                     </div>
                   </div>
 
