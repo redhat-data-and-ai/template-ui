@@ -636,7 +636,7 @@ describe('create schedule form', () => {
     fireEvent.click(within(dialog).getByLabelText('Success'));
     fireEvent.click(within(dialog).getByLabelText('Failure'));
     fireEvent.click(within(dialog).getByLabelText('Timeout'));
-    fireEvent.click(within(dialog).getByLabelText('Approval needed'));
+    // Approval needed checkbox removed (hidden until HITL flow implemented)
     fireEvent.click(within(dialog).getByLabelText('In-App Notifications'));
     fireEvent.click(within(dialog).getByLabelText('Email'));
     const recipients = within(dialog).getByLabelText(/Recipients/);
