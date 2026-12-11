@@ -406,6 +406,9 @@ describe('isNonRecoverableHttpStatus', () => {
 vi.mock('@/services/agent-rest', () => ({
   getThreadState: vi.fn(() => new Promise(() => {})),
   getThreadStateAndInterrupt: vi.fn(() => new Promise(() => {})),
+  getSubagentTranscripts: vi.fn(async () => []),
+  getActiveRun: vi.fn(async () => null),
+  getThreadStatus: vi.fn(async () => 'interrupted'),
 }));
 
 describe('_startRecoveryPolling — deadline fires independently of pending request', () => {
@@ -653,6 +656,25 @@ describe('interrupt resume safety', () => {
     unmount(); other.unmount();
   });
 
+  it('does not cancel a reply that finishes before the approval is sent', async () => {
+    const { result, unmount } = setup();
+    const manager = getStreamingManager(THREAD_ID);
+    (manager as unknown as { status: string }).status = 'streaming';
+    const cancel = vi.spyOn(manager, 'cancel');
+    const stream = vi.spyOn(manager, 'stream').mockImplementation(async () => {
+      (manager as unknown as { status: string }).status = 'idle';
+    });
+    const pending = result.current.resumeWithDecisions([{ type: 'approve' }], 'a');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    (manager as unknown as { status: string }).status = 'idle';
+    await act(async () => {
+      await pending;
+    });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(stream).toHaveBeenCalled();
+    unmount();
+  });
+
   it('rejects stale IDs and decisions without an interrupt identity', async () => {
     const {result, unmount} = setup();
     const spy = vi.spyOn(getStreamingManager(THREAD_ID), 'stream');
@@ -688,6 +710,34 @@ describe('interrupt resume safety', () => {
       await expect(result.current.resumeWithDecisions([{type:'approve'}], 'a')).rejects.toThrow('Approval submission was interrupted');
     });
     expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['a', 'b']);
+    unmount();
+  });
+
+  it('keeps the on-screen subagent words when a resume fails', async () => {
+    const { store, result, unmount } = setup();
+    const transcript = [{ id: 'note', type: 'ai', content: 'still here' }];
+    const local = [{
+      type: 'ai', id: 'm1', content: '',
+      tool_calls: [{ id: 'call-1', name: 'task', args: { subagent_type: 'initiative-scoring' }, transcript }],
+    }];
+    const server = [{
+      type: 'ai', id: 'm1', content: '',
+      tool_calls: [{ id: 'call-1', name: 'task', args: { subagent_type: 'initiative-scoring' } }],
+    }];
+    await act(async () => {
+      store.dispatch(updateChat({ id: THREAD_ID, updates: { messages: local as never } }));
+    });
+    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({
+      messages: server as never, interrupt: approval('a'), interrupts: [approval('a')],
+    });
+    vi.spyOn(getStreamingManager(THREAD_ID), 'stream').mockImplementation(async (_request, callbacks) => {
+      await callbacks.onError(new Error('Cannot resume: thread is not in interrupted state'));
+    });
+    await act(async () => {
+      await expect(result.current.resumeWithDecisions([{ type: 'approve' }], 'a')).rejects.toThrow('not in interrupted state');
+    });
+    const saved = store.getState().chats.chats.find((chat) => chat.id === THREAD_ID);
+    expect((saved?.messages[0] as { tool_calls?: Array<{ transcript?: unknown }> }).tool_calls?.[0].transcript).toEqual(transcript);
     unmount();
   });
 
@@ -735,6 +785,54 @@ describe('interrupt resume safety', () => {
     await act(async () => { await result.current.refreshInterrupts(); });
     await act(async () => { await result.current.resumeInterrupt('continue','a'); });
     expect(result.current.pendingInterrupt?.id).toBe('b'); unmount();
+  });
+
+  it('keeps the subagent stream when approvals are refreshed', async () => {
+    const { store, result, unmount } = setup();
+    const transcript = [{ id: 'sub-1', tool_calls: [{ id: 'lookup-1', name: 'lookup_records', args: { query: 'example' } }] }];
+    const local = [{
+      type: 'ai', id: 'parent', content: '',
+      tool_calls: [{ id: 'task', name: 'task', args: { subagent_type: 'researcher', description: 'Look up orders' }, transcript }],
+    }] as Message[];
+    const server = [{
+      type: 'ai', id: 'parent', content: '',
+      tool_calls: [{ id: 'task', name: 'task', args: { subagent_type: 'researcher', description: 'Look up orders' } }],
+    }] as Message[];
+    act(() => { store.dispatch(updateChat({ id: THREAD_ID, updates: { messages: local } })); });
+    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({ messages: server, interrupt: null, interrupts: [] });
+    const saved = vi.spyOn(agentRest, 'getSubagentTranscripts').mockResolvedValue([]);
+    await act(async () => { await result.current.refreshInterrupts(); });
+    expect((store.getState().chats.chats[0].messages[0] as { tool_calls: Array<{ transcript?: unknown }> }).tool_calls[0].transcript).toEqual(transcript);
+
+    act(() => { store.dispatch(updateChat({ id: THREAD_ID, updates: { messages: server } })); });
+    saved.mockResolvedValue([{ delegation: 'Look up orders', entries: [{ id: 'saved', content: 'Saved stream' }] }]);
+    await act(async () => { await result.current.refreshInterrupts(); });
+    expect((store.getState().chats.chats[0].messages[0] as { tool_calls: Array<{ transcript?: unknown }> }).tool_calls[0].transcript).toEqual([
+      { id: 'saved', content: 'Saved stream' },
+    ]);
+    unmount();
+  });
+
+  it('keeps an existing subagent stream when a live run reconnects', async () => {
+    const { store, result, unmount } = setup();
+    const local = [{
+      type: 'ai', id: 'parent', content: '',
+      tool_calls: [{
+        id: 'task', name: 'task', args: { subagent_type: 'researcher' },
+        transcript: [{ id: 'sub-1', content: 'Earlier work' }],
+      }],
+    }] as Message[];
+    act(() => { store.dispatch(updateChat({ id: THREAD_ID, updates: { messages: local } })); });
+    vi.spyOn(agentRest, 'getActiveRun').mockResolvedValue({ run_id: 'run-1' });
+    vi.spyOn(getStreamingManager(THREAD_ID), 'attach').mockImplementation(async (_thread, _run, callbacks) => {
+      callbacks.onToken(' tail', 'sub-1', 'text', 'task');
+    });
+    await act(async () => { await result.current.attachLiveRun(); });
+    const entry = (store.getState().chats.chats[0].messages[0] as {
+      tool_calls: Array<{ transcript?: Array<{ content?: string }> }>;
+    }).tool_calls[0].transcript?.[0];
+    expect(entry?.content).toBe('Earlier work tail');
+    unmount();
   });
 
   it('discards a refresh started before a resume, including across hook instances', async () => {

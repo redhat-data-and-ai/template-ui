@@ -27,6 +27,7 @@ import rehypeSanitize from "rehype-sanitize";
 import { markdownSanitizeSchema } from "../lib/markdown-sanitize";
 import { isSubAgentToolCall, detectArtifactKind } from "../types/deep-agent";
 import { SubAgentIndicator } from "./SubAgentIndicator";
+import { highlightSubagentMentions, subagentMentionsOf } from "./slash-subagents";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { McpAppHostFromToolCall } from "./McpAppHost";
 import { TodoStrip } from "./TodoStrip";
@@ -34,6 +35,18 @@ import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButt
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
+
+function singleRunningSubagentId(messages: Message[]): string | null {
+  const running: string[] = [];
+  for (const message of messages) {
+    const calls = (message as Message & { tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown>; content?: unknown }> }).tool_calls;
+    if (message.type !== 'ai' || !Array.isArray(calls)) continue;
+    for (const call of calls) {
+      if (call.id && isSubAgentToolCall(call) && isRunningToolCall(call)) running.push(call.id);
+    }
+  }
+  return running.length === 1 ? running[0] : null;
+}
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -385,6 +398,30 @@ const mdComponents = {
   img: () => null,
 };
 
+function HumanMessageText({ text, names }: { text: string; names: string[] }) {
+  const parts = highlightSubagentMentions(text, names);
+  if (!parts.some((part) => part.marked)) {
+    return (
+      <div className="text-sm leading-relaxed [&_p]:!mb-1.5 [&_p:last-child]:!mb-0">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>
+          {text}
+        </ReactMarkdown>
+      </div>
+    );
+  }
+  return (
+    <span className="whitespace-pre-wrap text-sm leading-relaxed">
+      {parts.map((part, index) =>
+        part.marked ? (
+          <strong key={index} className="font-semibold underline">{part.text}</strong>
+        ) : (
+          <span key={index}>{part.text}</span>
+        ),
+      )}
+    </span>
+  );
+}
+
 interface HumanMessageBubbleProps {
   message: Message;
   messageIndex: number;
@@ -459,11 +496,7 @@ const HumanMessageBubble: React.FC<HumanMessageBubbleProps> = ({
               </div>
             </div>
           ) : (
-            <div className="text-sm leading-relaxed [&_p]:!mb-1.5 [&_p:last-child]:!mb-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>
-                {plain}
-              </ReactMarkdown>
-            </div>
+            <HumanMessageText text={plain} names={subagentMentionsOf(message)} />
           )}
         </div>
         {!isEditing && (
@@ -745,13 +778,15 @@ interface AIMessageRendererProps {
   /** Every AI message in this reply. One thought holds them until the answer. */
   turn?: Message[];
   approvalBindings?: Map<string, ToolApproval>;
+  extraApprovals?: ToolApproval[];
+  extraApprovalOwnerId?: string;
   thinkingLive?: boolean;
   autoOpenMcpApps?: boolean;
   questionContent?: ReactNode;
 }
 
 export function AIMessageRenderer({
-  message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
+  message, turn, approvalBindings, extraApprovals, extraApprovalOwnerId, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
@@ -887,6 +922,8 @@ export function AIMessageRenderer({
                         messageId={toolCall.id ?? `${message.id ?? 'msg'}-${index}-${itemIndex}`}
                         index={idx}
                         approval={toolCall.id ? approvalBindings?.get(toolCall.id) : undefined}
+                        approvalBindings={approvalBindings}
+                        extraApprovals={toolCall.id === extraApprovalOwnerId ? extraApprovals : undefined}
                         question={questionContent && key === runningSubagentKey ? embedQuestion(questionContent) : undefined}
                       />
                     );
@@ -1025,7 +1062,7 @@ export function AIMessageRenderer({
       </div>
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent]);
+  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, extraApprovals, extraApprovalOwnerId, thinkingLive, questionContent]);
 
   return (
     <div className="space-y-2 w-full">
@@ -1066,7 +1103,7 @@ interface ChatMessagesViewProps {
   } | null;
   /** True only while thought tokens are arriving for this reply. */
   thinkingLive?: boolean;
-  chatInputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  chatInputRef?: React.RefObject<HTMLDivElement | null>;
   onExportMarkdown?: () => void;
   onExportJson?: () => void;
 }
@@ -1105,6 +1142,9 @@ export function ChatMessagesView({
     pendingInterrupts, approvalsDisabled, onInterruptResume, onAlwaysAllow, isResuming, resumingInterruptId,
   );
   const { bindings, unmatched } = bindToolApprovals(messages, approvals);
+  const runningSubagentId = singleRunningSubagentId(messages);
+  const nestedApprovals = runningSubagentId ? unmatched : [];
+  const looseApprovals = runningSubagentId ? [] : unmatched;
   const pendingInterrupt = pendingInterrupts[0];
   const bottomRef = useRef<HTMLDivElement>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -1290,6 +1330,8 @@ export function ChatMessagesView({
                     turn={turn}
                     approvalBindings={bindings}
                     autoOpenMcpApps={isLoading && messageIndex > lastHumanMessageIndex}
+                    extraApprovals={nestedApprovals}
+                    extraApprovalOwnerId={runningSubagentId ?? undefined}
                     thinkingLive={thinkingLive && (lastTurnMessage.id ?? '') === (messages[lastAiMessageIndex]?.id ?? '')}
                     questionContent={
                       questionNestMessageIndex >= messageIndex && questionNestMessageIndex < turnEnd
@@ -1376,7 +1418,7 @@ export function ChatMessagesView({
               </div>
             </div>
           )}
-          {unmatched.map((approval, index) => {
+          {looseApprovals.map((approval, index) => {
             // Some subgraph tool calls are absent from parent-thread messages.
             // Show their exact request in the same tool-card UI; never guess an owner.
             const id = `pending-${approval.interruptId ?? index}-${approval.actionIndex}`;

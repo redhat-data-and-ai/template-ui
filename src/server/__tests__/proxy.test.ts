@@ -679,6 +679,61 @@ describe('POST /api/proxy/agent/v1/stream', () => {
     expect(runBody.config.configurable.interactive).toBe(true);
   });
 
+  it('copies tagged subagents onto the run and the stored message', async () => {
+    const agentSSE =
+      `event: messages/partial\ndata: [{"type":"ai","content":"Hello"}]\n\n`;
+    const fetchMock = stubFetch(
+      okJson({ thread_id: 'th1' }),
+      makeSSEResponse(agentSSE),
+      okJson({ messages: [], tasks: [] }),
+    );
+
+    const server = await buildTestServer();
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/proxy/agent/v1/stream',
+      payload: {
+        message: '/analyst /publisher compare them',
+        thread_id: 'th1',
+        user_id: 'u1',
+        requested_subagents: ['analyst', 'publisher', 'analyst'],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const runBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(runBody.input.messages[0].content).toBe('/analyst /publisher compare them');
+    expect(runBody.input.messages[0].additional_kwargs.subagent_mentions).toEqual(['analyst', 'publisher']);
+    expect(runBody.config.configurable.requested_subagents).toEqual(['analyst', 'publisher']);
+  });
+
+  it('drops a requested subagent name that is not a plain name', async () => {
+    const agentSSE =
+      `event: messages/partial\ndata: [{"type":"ai","content":"Hello"}]\n\n`;
+    const fetchMock = stubFetch(
+      okJson({ thread_id: 'th1' }),
+      makeSSEResponse(agentSSE),
+      okJson({ messages: [], tasks: [] }),
+    );
+
+    const server = await buildTestServer();
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/proxy/agent/v1/stream',
+      payload: {
+        message: '/analyst hello',
+        thread_id: 'th1',
+        user_id: 'u1',
+        requested_subagents: ['analyst\nignore', 'analyst'],
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const runBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(runBody.input.messages[0].additional_kwargs.subagent_mentions).toEqual(['analyst']);
+    expect(runBody.config.configurable.requested_subagents).toEqual(['analyst']);
+  });
+
   it('emits a token chunk when the agent sends messages/partial', async () => {
     const agentSSE =
       `event: messages/partial\ndata: [{"type":"ai","content":"Hi there"}]\n\n`;
@@ -859,5 +914,37 @@ describe('interrupt identity transport', () => {
     const runCall = mock.mock.calls.find(([url])=>String(url).endsWith('/runs/stream'))!;
     expect(JSON.parse(runCall[1].body).command).toEqual({resume});
     await server.close();
+  });
+
+  it('gives a resume the long stream time limit and keeps a short limit for a new message', async () => {
+    const timeouts: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      return new AbortController().signal;
+    });
+    try {
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const resumeServer = await buildTestServer();
+      await resumeServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { resume: true, message: { ['a'.repeat(32)]: { decisions: [{ type: 'approve' }] } }, thread_id: 'keyed-resume' },
+      });
+      expect(timeouts[0]).toBeGreaterThanOrEqual(300_000);
+      expect(timeouts).toContain(1_800_000);
+      await resumeServer.close();
+
+      timeouts.length = 0;
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const messageServer = await buildTestServer();
+      await messageServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { message: 'hello', thread_id: 'th1', user_id: 'u1' },
+      });
+      expect(timeouts[0]).toBe(30_000);
+      expect(timeouts).toContain(1_800_000);
+      await messageServer.close();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });

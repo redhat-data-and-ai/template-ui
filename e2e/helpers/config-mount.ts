@@ -126,6 +126,16 @@ export async function mountConfig(
   );
 }
 
+/** The approval click waits until the thread is paused. Tests say it already is. */
+export async function mockPausedThread(page: Page): Promise<void> {
+  await page.route('**/api/proxy/agent/threads/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/runs')) return route.fulfill({ json: [] });
+    if (path.endsWith('/state')) return route.fallback();
+    return route.fulfill({ json: { status: 'interrupted' } });
+  });
+}
+
 /** Minimal config: only required fields populated, no logo, default colors. */
 export async function mountMinimalConfig(page: Page): Promise<void> {
   return mountConfig(page, { title: 'Minimal Agent' });

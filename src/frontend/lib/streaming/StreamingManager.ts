@@ -17,6 +17,7 @@ export interface StreamRequest {
   projectId?: string | null;
   resume?: boolean;
   resumeResponses?: InterruptResponses;
+  requestedSubagents?: string[];
 }
 
 export type StreamStatus = 'idle' | 'connecting' | 'streaming' | 'error' | 'cancelled';
@@ -40,9 +41,9 @@ export type StreamMetadataPayload = {
 };
 
 export type StreamCallback = {
-  onToken: (content: string, messageId?: string, part?: 'thinking' | 'text', replace?: boolean) => void;
+  onToken: (content: string, messageId?: string, part?: 'thinking' | 'text', subagentToolCallId?: string, replace?: boolean) => void;
   onDraftDiscard?: () => void;
-  onMessage: (message: Message) => void;
+  onMessage: (message: Message, subagentToolCallId?: string) => void;
   onInterrupt: (interrupt: InterruptPayload) => void;
   onError: (error: Error) => void | Promise<void>;
   onStatusChange: (status: StreamStatus) => void;
@@ -67,6 +68,10 @@ export class StreamingManager {
   private resumeNeedsRefresh = false;
   private resumeGeneration = 0;
 
+  // The reply that currently owns this manager. An older reply's abort must not
+  // mark a newer one cancelled.
+  private streamOwner = 0;
+
   getResumeGeneration(): number {
     return this.resumeGeneration;
   }
@@ -78,9 +83,6 @@ export class StreamingManager {
   beginResume(): void {
     if (this.resumeInFlight) throw new Error('An approval is already being submitted.');
     if (this.resumeNeedsRefresh) throw new Error('Refresh pending approvals before retrying.');
-    if (this.status === 'connecting' || this.status === 'streaming') {
-      throw new Error('Wait for the current response to finish before approving.');
-    }
     this.resumeInFlight = true;
     this.resumeGeneration++;
   }
@@ -97,6 +99,15 @@ export class StreamingManager {
 
   private setStatus(next: StreamStatus): void {
     this.status = next;
+  }
+
+  private claimStream(): number {
+    this.streamOwner += 1;
+    return this.streamOwner;
+  }
+
+  private abortIsCurrent(owner: number): boolean {
+    return this.streamOwner === owner;
   }
 
   private handleEvents(events: SSEEvent[], callbacks: StreamCallback): void {
@@ -128,12 +139,11 @@ export class StreamingManager {
           this.processedChunkIds.add(chunkId);
 
           if (event.data.type === 'token') {
-            if (event.data.part) {
-              if (event.data.replace) {
-                callbacks.onToken(event.data.content, event.data.message_id, event.data.part, true);
-              } else {
-                callbacks.onToken(event.data.content, event.data.message_id, event.data.part);
-              }
+            const toolCallId = event.data.subagent_tool_call_id;
+            if (toolCallId) {
+              callbacks.onToken(event.data.content, event.data.message_id, event.data.part, toolCallId, event.data.replace === true);
+            } else if (event.data.part) {
+              callbacks.onToken(event.data.content, event.data.message_id, event.data.part, undefined, event.data.replace === true);
             } else {
               callbacks.onToken(event.data.content, event.data.message_id);
             }
@@ -141,6 +151,8 @@ export class StreamingManager {
             callbacks.onDraftDiscard?.();
           } else if (event.data.type === 'interrupt') {
             callbacks.onInterrupt(event.data.content);
+          } else if (event.data.subagent_tool_call_id) {
+            callbacks.onMessage(event.data.content, event.data.subagent_tool_call_id);
           } else {
             callbacks.onMessage(event.data.content);
           }
@@ -154,6 +166,7 @@ export class StreamingManager {
     if (request.resume && (!request.resumeResponses || !Object.keys(request.resumeResponses).length)) {
       throw new Error('An interrupt ID is required to resume an approval.');
     }
+    const mine = this.claimStream();
     this.cancel();
     this.processor.reset();
     this.processedChunkIds.clear();
@@ -190,6 +203,9 @@ export class StreamingManager {
         stream_tokens: true,
       };
       if (request.resume) body.resume = true;
+      if (!request.resume && request.requestedSubagents && request.requestedSubagents.length > 0) {
+        body.requested_subagents = request.requestedSubagents;
+      }
       if (request.projectId) body.project_id = request.projectId;
 
       const response = await fetch(streamUrl, {
@@ -276,7 +292,71 @@ export class StreamingManager {
       }
 
       if (err.name === 'AbortError') {
-        if (this.abortController === controller || this.abortController === null) {
+        if (this.abortIsCurrent(mine)) {
+          this.setStatus('cancelled');
+          callbacks.onStatusChange('cancelled');
+        }
+      } else {
+        this.setStatus('error');
+        callbacks.onStatusChange('error');
+        await callbacks.onError(err);
+      }
+    } finally {
+      reader?.releaseLock?.();
+      if (this.abortController === controller) this.abortController = null;
+    }
+  }
+
+  async attach(threadId: string, runId: string, callbacks: StreamCallback): Promise<void> {
+    const mine = this.claimStream();
+    this.cancel();
+    this.processor.reset();
+    this.processedChunkIds.clear();
+    this.streamError = null;
+    const controller = new AbortController();
+    this.abortController = controller;
+    const signal = controller.signal;
+    this.setStatus('connecting');
+    callbacks.onStatusChange('connecting');
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const response = await fetch(buildAgentApiUrl(`/v1/stream/${threadId}/${runId}`), {
+        method: 'GET',
+        credentials: 'include',
+        signal,
+      });
+      if (!response.ok) {
+        const err: Error & { status?: number } = new Error(`HTTP error! status: ${response.status}`);
+        err.status = response.status;
+        throw err;
+      }
+      reader = response.body?.getReader();
+      if (!reader) throw new Error('Failed to get reader from response body');
+      this.setStatus('streaming');
+      callbacks.onStatusChange('streaming');
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value !== undefined) {
+          this.handleEvents(this.processor.feed(decoder.decode(value, { stream: true })), callbacks);
+        }
+        if (done) break;
+      }
+      const flushText = decoder.decode();
+      if (flushText.length > 0) this.handleEvents(this.processor.feed(flushText), callbacks);
+      if (this.streamError) {
+        this.setStatus('error');
+        callbacks.onStatusChange('error');
+      } else {
+        this.setStatus('idle');
+        callbacks.onStatusChange('idle');
+        callbacks.onDone();
+      }
+    } catch (error: unknown) {
+      const err = error instanceof Error ? error : new Error('Unknown stream error');
+      if (err.name === 'AbortError') {
+        if (this.abortIsCurrent(mine)) {
           this.setStatus('cancelled');
           callbacks.onStatusChange('cancelled');
         }

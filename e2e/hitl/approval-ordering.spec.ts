@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mountConfig } from '../helpers/config-mount';
+import { mockPausedThread, mountConfig } from '../helpers/config-mount';
 import { HomePage } from '../page-objects/HomePage';
 
 const a = 'a'.repeat(32);
@@ -14,6 +14,7 @@ const interruptStream = (interrupts: unknown[], start = 0) => interrupts.map((co
 
 test('same tool with different arguments submits the clicked interrupt ID', async ({ page }) => {
   await mountConfig(page);
+  await mockPausedThread(page);
   const resumes: unknown[] = [];
   await page.route('**/api/proxy/agent/v1/stream', route => {
     const body = route.request().postDataJSON();
@@ -54,6 +55,7 @@ test('same tool with different arguments submits the clicked interrupt ID', asyn
 
 test('multi-action approvals remain disabled until the interrupt stream reaches EOF', async ({ page }) => {
   await mountConfig(page);
+  await mockPausedThread(page);
   const interrupt = makeInterrupt(a, 'first');
   interrupt.value.action_requests.push({ name: 'same_tool', args: { target: 'second' } });
   await page.addInitScript(({ interrupt }) => {
@@ -92,6 +94,7 @@ test('multi-action approvals remain disabled until the interrupt stream reaches 
 
 test('a delayed refresh cannot restore consumed approvals or old messages', async ({ page }) => {
   await mountConfig(page);
+  await mockPausedThread(page);
   let releaseRefresh!: () => void;
   let refreshing = false;
   await page.route('**/api/proxy/agent/threads/*/state', async route => {
@@ -126,6 +129,7 @@ test('a delayed refresh cannot restore consumed approvals or old messages', asyn
 
 test('Enter approves after stream EOF without duplicating a tool whose result arrives before resume EOF', async ({ page }) => {
   await mountConfig(page);
+  await mockPausedThread(page);
   await page.addInitScript(({ id }) => {
     const original = window.fetch.bind(window);
     const event = (content: unknown, chunk_id: number, type = 'message') =>
