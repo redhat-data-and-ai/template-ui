@@ -357,6 +357,54 @@ describe('useStreamingAPI — initial state and stop()', () => {
   });
 });
 
+describe('useStreamingAPI — editing an earlier message', () => {
+  let store: ReturnType<typeof makeStore>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    store = makeStore();
+    seedChat(store);
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('treats a normal response to an edit as a full response (no recovery poller)', async () => {
+    const { getThreadStateAndInterrupt } = await import('@/services/agent-rest');
+    const pollMock = vi.mocked(getThreadStateAndInterrupt);
+    pollMock.mockClear();
+
+    const encoder = new TextEncoder();
+    const sseBody =
+      `data: ${JSON.stringify({ type: 'token', content: 'Hi', chunk_id: 0 })}\n\n` + 'data: [DONE]\n\n';
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) { c.enqueue(encoder.encode(sseBody)); c.close(); },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+
+    const { result } = renderHook(() => useStreamingAPI(THREAD_ID), { wrapper: makeWrapper(store) });
+    const msg = (n: number, type: string) => ({ type, content: `m${n}`, id: `m${n}` }) as unknown as Message;
+
+    // 6 messages of history, then the user edits message 1: history is truncated to [m0] + edited message.
+    act(() => result.current.setMessages([0, 1, 2, 3, 4, 5].map((n) => msg(n, n % 2 ? 'ai' : 'human'))));
+    await act(async () => {
+      await result.current.submit({ messages: [msg(0, 'human'), msg(99, 'human')] });
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const state = selectStreamingState(store.getState(), THREAD_ID);
+    expect(state.isReconnecting).toBe(false);
+    expect(state.error).toBeNull();
+    expect(pollMock).not.toHaveBeenCalled();
+  });
+});
+
 // ── isNonRecoverableHttpStatus ────────────────────────────────────────────────
 
 describe('isNonRecoverableHttpStatus', () => {

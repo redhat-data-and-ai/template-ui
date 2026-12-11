@@ -39,4 +39,17 @@ describe('chatStorage', () => {
     );
     expect(chatStorage.loadChats()[0]).not.toHaveProperty('_prevProjectId');
   });
+
+  it('persists a new chat even when 50 chats are already stored', () => {
+    const existing = Array.from({ length: 50 }, (_, n) => ({
+      id: `c${n}`, title: `Chat ${n}`, preview: '', messages: [],
+    }));
+    chatStorage.saveChats(existing);
+
+    chatStorage.saveChatByThreadId('brand-new', [{ type: 'human', content: 'hi', id: 'm1' }]);
+
+    const ids = chatStorage.loadChats().map((c) => c.id);
+    expect(ids[0]).toBe('brand-new');
+    expect(ids).toHaveLength(50);
+  });
 });
