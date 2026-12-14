@@ -396,13 +396,13 @@ function validateConfig(config: UISettings): void {
   if (serviceAccount === null || serviceAccount === undefined) {
     config.service_account = { ...DEFAULTS.service_account };
   } else if (typeof serviceAccount !== "object" || Array.isArray(serviceAccount)) {
-    throw new Error("Config validation error: service_account must be a mapping");
+    throw new TypeError("Config validation error: service_account must be a mapping");
   }
   const disclaimer: unknown = config.service_account.disclaimer;
   if (disclaimer === null || disclaimer === undefined) {
     config.service_account.disclaimer = "";
   } else if (typeof disclaimer !== "string") {
-    throw new Error("Config validation error: service_account.disclaimer must be a string");
+    throw new TypeError("Config validation error: service_account.disclaimer must be a string");
   }
 }
 
