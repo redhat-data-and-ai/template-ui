@@ -179,12 +179,9 @@ const chatsSlice = createSlice({
       const parent = chat ? findToolCall(chat, toolCallId) : undefined;
       if (!parent) return;
       if (!Array.isArray(parent.transcript)) parent.transcript = [];
-      if (replace) {
-        parent.transcript = parent.transcript.filter((entry) => entry.id !== (messageId ?? ''));
-      }
       const entry = transcriptEntry(parent.transcript, messageId ?? '');
       if (part === 'thinking') {
-        entry.thinking = (entry.thinking ?? '') + (content ?? '');
+        entry.thinking = replace ? (content ?? '') : (entry.thinking ?? '') + (content ?? '');
       } else if (content) {
         entry.content = (entry.content ?? '') + content;
       }
@@ -224,8 +221,27 @@ const chatsSlice = createSlice({
         const saved = transcripts[index]?.entries ?? [];
         if (saved.length === 0) return;
         const current = Array.isArray(card.transcript) ? card.transcript : [];
-        if (current.length > 0) return;
-        card.transcript = deepClone(saved);
+        if (current.length === 0) {
+          card.transcript = deepClone(saved);
+          return;
+        }
+        const localById = new Map(
+          current.filter((entry) => entry.id).map((entry) => [entry.id as string, entry]),
+        );
+        const seen = new Set<string>();
+        const merged: SubagentTranscriptEntry[] = [];
+        for (const entry of saved) {
+          if (entry.id && localById.has(entry.id)) {
+            merged.push(localById.get(entry.id) as SubagentTranscriptEntry);
+            seen.add(entry.id);
+          } else {
+            merged.push(deepClone(entry));
+          }
+        }
+        for (const entry of current) {
+          if (!entry.id || !seen.has(entry.id)) merged.push(entry);
+        }
+        card.transcript = merged;
       };
       for (const card of cards) {
         const delegation = extractDelegationText(card) ?? '';
@@ -333,9 +349,18 @@ const chatsSlice = createSlice({
         const msg = message as Message & { tool_calls?: ToolCallRecord[] };
         if (!Array.isArray(msg.tool_calls)) continue;
         for (const tc of msg.tool_calls) {
-          if (tc && tc.content == null) {
+          if (!tc) continue;
+          if (tc.content == null) {
             tc.content = fallbackContent;
             tc.status = terminalStatus;
+          }
+          for (const entry of tc.transcript ?? []) {
+            for (const nested of entry.tool_calls ?? []) {
+              if (nested && nested.content == null) {
+                nested.content = fallbackContent;
+                nested.status = terminalStatus;
+              }
+            }
           }
         }
       }

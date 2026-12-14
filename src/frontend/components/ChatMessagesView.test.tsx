@@ -73,6 +73,25 @@ describe('ChatMessagesView — thoughts', () => {
   });
 });
 
+describe('ChatMessagesView — subagent mention', () => {
+  it('underlines a saved mention and still renders a link', () => {
+    const store = makeStore();
+    const message = {
+      type: 'human',
+      id: 'human-link',
+      content: 'See [docs](https://example.com/guide) and /analyst',
+      additional_kwargs: { subagent_mentions: ['analyst'] },
+    } as unknown as Message;
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [message] })} />
+      </Provider>,
+    );
+    expect(screen.getByRole('link', { name: /docs/ })).toHaveAttribute('href', 'https://example.com/guide');
+    expect(screen.getByText('/analyst').tagName).toBe('STRONG');
+  });
+});
+
 describe('ChatMessagesView — errorMessage prop', () => {
   beforeEach(() => {
     vi.useFakeTimers();

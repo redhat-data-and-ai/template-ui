@@ -219,6 +219,28 @@ describe('useStreamingAPI — initial state and stop()', () => {
     expect((result.current.messages[0] as { id: string }).id).toBe('injected-1');
   });
 
+  it('does not start a second send while the subagent list is still loading', async () => {
+    let releaseCatalog: () => void = () => {};
+    vi.mocked(fetch).mockImplementation((input) => {
+      if (String(input).includes('subagents')) {
+        return new Promise((resolve) => {
+          releaseCatalog = () => resolve(new Response(JSON.stringify({
+            subagents: [{ name: 'analyst', description: 'Analyst' }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        });
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+    const stream = vi.spyOn(getStreamingManager(THREAD_ID), 'stream').mockResolvedValue(undefined);
+    const { result } = renderHook(() => useStreamingAPI(THREAD_ID), { wrapper: makeWrapper(store) });
+    const message = { type: 'human', content: '/analyst hi', id: 'user-msg-1' } as unknown as Message;
+    act(() => { void result.current.submit({ messages: [message] }); });
+    act(() => { void result.current.submit({ messages: [message] }); });
+    expect(stream).not.toHaveBeenCalled();
+    await act(async () => { releaseCatalog(); });
+    expect(stream).toHaveBeenCalledTimes(1);
+  });
+
   it('submit() transitions isLoading to true while a stream is in flight', async () => {
     // Return a stream that never resolves so we can observe the loading state
     vi.mocked(fetch).mockImplementationOnce(
@@ -832,6 +854,22 @@ describe('interrupt resume safety', () => {
       tool_calls: Array<{ transcript?: Array<{ content?: string }> }>;
     }).tool_calls[0].transcript?.[0];
     expect(entry?.content).toBe('Earlier work tail');
+    unmount();
+  });
+
+  it('loads the saved answer when a reattached run finishes', async () => {
+    const { store, result, unmount } = setup();
+    const answer = { type: 'ai', id: 'final', content: 'Saved answer', tool_calls: [] } as Message;
+    vi.spyOn(agentRest, 'getActiveRun').mockResolvedValue({ run_id: 'run-1' });
+    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({
+      messages: [answer], interrupt: null, interrupts: [],
+    });
+    vi.spyOn(getStreamingManager(THREAD_ID), 'attach').mockImplementation(async (_thread, _run, callbacks) => {
+      callbacks.onDone();
+    });
+    await act(async () => { await result.current.attachLiveRun(); });
+    expect((store.getState().chats.chats[0].messages[0] as { content: string }).content).toBe('Saved answer');
+    expect(result.current.pendingInterrupts).toEqual([]);
     unmount();
   });
 

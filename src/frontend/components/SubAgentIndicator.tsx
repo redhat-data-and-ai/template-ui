@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ToolApprovalControls } from './ToolApprovalControls';
 import type { ToolApproval } from '../hooks/useInterruptApprovals';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Card,
   CardBody,
@@ -105,6 +105,12 @@ export function SubAgentIndicator({ toolCall, messageId, index, approval, approv
   const needsApproval = Boolean(approval && !approval.decision);
   useEffect(() => { if (needsApproval || hasInnerApproval || hasExtraApproval) setExpanded(true); }, [needsApproval, hasInnerApproval, hasExtraApproval]);
   useEffect(() => { if (question) setExpanded(true); }, [question]);
+  const transcriptCount = toolCall.transcript?.length ?? 0;
+  const sawTranscript = useRef(transcriptCount > 0);
+  useEffect(() => {
+    if (!hasContent(toolCall) && transcriptCount > 0 && !sawTranscript.current) setExpanded(true);
+    sawTranscript.current = transcriptCount > 0;
+  }, [transcriptCount, toolCall.content]);
   const name = extractSubAgentName(toolCall);
   const delegationText = extractDelegationText(toolCall);
   const status = deriveStatus(toolCall);

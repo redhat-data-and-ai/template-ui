@@ -151,7 +151,11 @@ export function ChatPage({ threadId }: { threadId: string }) {
           }));
           thread.setMessages(kept.map(m => JSON.parse(JSON.stringify(m))));
           const saved = await getSubagentTranscripts(chatId);
-          if (!cancelled && saved.length > 0) {
+          if (cancelled || !manager.canApplyRefresh(generation)) {
+            if (!cancelled) setHydrating(false);
+            return;
+          }
+          if (saved.length > 0) {
             dispatch(attachSubagentTranscripts({ chatId, transcripts: saved }));
           }
           if (needsServerRefresh) {

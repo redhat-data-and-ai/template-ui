@@ -106,6 +106,7 @@ function dispatchStreamToken(
       messageId,
       content,
       part: part === 'thinking' ? 'thinking' : 'text',
+      replace,
     }));
     return;
   }
@@ -428,6 +429,7 @@ export function useStreamingAPI(threadId: string) {
   }>({ streamStartTime: null, firstTokenTime: null, streamEndTime: null });
   const isStreamingTokensRef = useRef<boolean>(false);
   const userCancelledRef = useRef(false);
+  const submitLock = useRef(false);
   const streamEndedWithInterruptRef = useRef(false);
   const pendingInterruptsRef = useRef(streamingState.pendingInterrupts);
   pendingInterruptsRef.current = streamingState.pendingInterrupts;
@@ -571,7 +573,15 @@ export function useStreamingAPI(threadId: string) {
       const userText = serializeLastMessage(clones);
       const messageText = mergeMessageWithMcpModelContext(userText, mcpModelContext);
       if (messageText === '') return;
+      if (submitLock.current) return;
+      submitLock.current = true;
+      dispatch(updateStreamingState({ chatId: threadId, state: { isLoading: true, error: null } }));
       const requestedSubagents = await resolveRequestedSubagents(userText);
+      if (userCancelledRef.current) {
+        submitLock.current = false;
+        dispatch(updateStreamingState({ chatId: threadId, state: { isLoading: false } }));
+        return;
+      }
       const messagesWithMentions = messageWithSubagentMentions(clones, requestedSubagents);
       if (messagesWithMentions !== clones) {
         dispatch(updateChat({ id: threadId, updates: { messages: messagesWithMentions } }));
@@ -1201,6 +1211,7 @@ export function useStreamingAPI(threadId: string) {
           finally { polling = false; }
         }, RECOVERY_POLL_INTERVAL_MS);
       }
+      submitLock.current = false;
     },
     [dispatch, threadId, handleStreamActivityStatus, clearReconnectTimers, setMessages, setWasInterrupted],
   );
@@ -1409,7 +1420,7 @@ export function useStreamingAPI(threadId: string) {
     const pending = (state.interrupts ?? (state.interrupt ? [state.interrupt] : [])).map(enrichInterrupt);
     pendingInterruptsRef.current = pending;
     manager.approvalsRefreshed();
-    const kept = withLocalTranscripts(messages, state.messages);
+    const kept = withLocalTranscripts(messagesRef.current, state.messages);
     dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
     dispatch(updateStreamingState({ chatId: threadId, state: { pendingInterrupts: pending, error: null } }));
     const saved = await getSubagentTranscripts(threadId);
@@ -1417,7 +1428,7 @@ export function useStreamingAPI(threadId: string) {
     if (saved.length > 0) {
       dispatch(attachSubagentTranscripts({ chatId: threadId, transcripts: saved }));
     }
-  }, [dispatch, messages, threadId]);
+  }, [dispatch, threadId]);
 
   const connectedRef = useRef(false);
   connectedRef.current = streamingState.isConnected;
@@ -1449,7 +1460,7 @@ export function useStreamingAPI(threadId: string) {
       state: { isLoading: true, isConnected: true, error: null, currentRunId: run.run_id },
     }));
     await manager.attach(threadId, run.run_id, {
-      onToken(content, messageId, part, subagentToolCallId) {
+      onToken(content, messageId, part, subagentToolCallId, replace) {
         if (!subagentToolCallId) return;
         dispatch(appendSubagentTranscript({
           chatId: threadId,
@@ -1457,6 +1468,7 @@ export function useStreamingAPI(threadId: string) {
           messageId,
           content,
           part: part === 'thinking' ? 'thinking' : 'text',
+          replace,
         }));
       },
       onMessage(message, subagentToolCallId) {
@@ -1480,10 +1492,27 @@ export function useStreamingAPI(threadId: string) {
       },
       onStatusChange() {},
       onDone() {
-        dispatch(updateStreamingState({
-          chatId: threadId,
-          state: { isLoading: false, isConnected: false },
-        }));
+        void (async () => {
+          try {
+            const state = await getThreadStateAndInterrupt(threadId);
+            const kept = withLocalTranscripts(messagesRef.current, state.messages);
+            messagesRef.current = kept;
+            dispatch(updateChat({ id: threadId, updates: { messages: kept } }));
+            dispatch(updateStreamingState({
+              chatId: threadId,
+              state: {
+                isLoading: false,
+                isConnected: false,
+                pendingInterrupts: (state.interrupts ?? (state.interrupt ? [state.interrupt] : [])).map(enrichInterrupt),
+              },
+            }));
+          } catch {
+            dispatch(updateStreamingState({
+              chatId: threadId,
+              state: { isLoading: false, isConnected: false },
+            }));
+          }
+        })();
       },
     });
   }, [dispatch, threadId]);

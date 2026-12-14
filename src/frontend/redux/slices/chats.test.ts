@@ -31,7 +31,7 @@ type TestToolCall = {
     id: string;
     thinking?: string;
     content?: string;
-    tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown>; content?: unknown }>;
+    tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown>; content?: unknown; status?: string }>;
   }>;
 };
 type TestMessage = {
@@ -339,16 +339,48 @@ describe('chats slice — subagent transcript', () => {
     expect(tools[1].transcript?.[0].content).toBe('First answer');
   });
 
-  it('keeps a longer transcript already on the card', () => {
+  it('keeps local text and adds a saved entry that is not on screen', () => {
     let s = withSubagentCard();
     s = chatsReducer(s, appendSubagentTranscript({
       chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Hello there', part: 'text',
     }));
     s = chatsReducer(s, attachSubagentTranscripts({
       chatId: 'c1',
-      transcripts: [{ delegation: '', entries: [{ id: 'saved', content: 'Hi' }] }],
+      transcripts: [{
+        delegation: '',
+        entries: [
+          { id: 'saved', content: 'Hi' },
+          { id: 'sub-1', content: 'older copy' },
+        ],
+      }],
     }));
-    expect(parentTool(s).transcript?.[0].content).toBe('Hello there');
+    expect(parentTool(s).transcript).toEqual([
+      { id: 'saved', content: 'Hi' },
+      { id: 'sub-1', content: 'Hello there' },
+    ]);
+  });
+
+  it('replaces only the thought when a later thought arrives', () => {
+    let s = withSubagentCard();
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Keep this', part: 'text',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1',
+      toolCalls: [{ id: 'sql-1', name: 'execute_sql', args: { sql: 'select 1' } }],
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1',
+      content: 'First thought', part: 'thinking',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1',
+      content: 'Replaced thought', part: 'thinking', replace: true,
+    }));
+    const entry = parentTool(s).transcript?.[0];
+    expect(entry?.thinking).toBe('Replaced thought');
+    expect(entry?.content).toBe('Keep this');
+    expect(entry?.tool_calls?.[0].args).toEqual({ sql: 'select 1' });
   });
 
   it('fills empty tool arguments when the same call arrives with its SQL', () => {
@@ -413,6 +445,30 @@ describe('chats slice — resolveAllPendingToolCalls', () => {
 
     const tc = (s.chats[0].messages[0] as TestMessage).tool_calls![0];
     expect(tc.content).toBe('already set');
+  });
+
+  it('finishes a nested tool call that is still running', () => {
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    const msg: TestMessage = {
+      type: 'ai',
+      content: '',
+      id: 'm1',
+      tool_calls: [{
+        id: 'task-1',
+        name: 'analyst',
+        args: { subagent_type: 'analyst' },
+        content: 'done',
+        transcript: [{
+          id: 'sub-1',
+          tool_calls: [{ id: 'sql-1', name: 'execute_sql', args: {} }],
+        }],
+      }],
+    };
+    s = chatsReducer(s, appendMessageToChat({ chatId: 'c1', message: asMsg(msg) }));
+    s = chatsReducer(s, resolveAllPendingToolCalls({ chatId: 'c1', status: 'cancelled', errorMessage: 'Stopped' }));
+    const nested = (s.chats[0].messages[0] as TestMessage).tool_calls![0].transcript![0].tool_calls![0];
+    expect(nested.content).toBe('Stopped');
+    expect(nested.status).toBe('cancelled');
   });
 });
 

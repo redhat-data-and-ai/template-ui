@@ -410,15 +410,17 @@ function HumanMessageText({ text, names }: { text: string; names: string[] }) {
     );
   }
   return (
-    <span className="whitespace-pre-wrap text-sm leading-relaxed">
+    <div className="text-sm leading-relaxed [&_p]:!mb-1.5 [&_p:last-child]:!mb-0">
       {parts.map((part, index) =>
         part.marked ? (
           <strong key={index} className="font-semibold underline">{part.text}</strong>
         ) : (
-          <span key={index}>{part.text}</span>
+          <ReactMarkdown key={index} remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>
+            {part.text}
+          </ReactMarkdown>
         ),
       )}
-    </span>
+    </div>
   );
 }
 

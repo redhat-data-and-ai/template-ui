@@ -96,6 +96,14 @@ describe('SubAgentIndicator transcript', () => {
     expect(screen.getByText('Use the orders table.')).toBeInTheDocument();
   });
 
+  it('opens when the first transcript entry arrives after the card is shown', () => {
+    const { rerender } = render(<SubAgentIndicator toolCall={runningAnalyst} messageId="msg-1" index={0} />);
+    expect(screen.getByRole('button', { name: /analyst/i })).toHaveAttribute('aria-expanded', 'false');
+    rerender(<SubAgentIndicator toolCall={{ ...runningAnalyst, transcript }} messageId="msg-1" index={0} />);
+    expect(screen.getByRole('button', { name: /analyst/i })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Top accounts')).toBeInTheDocument();
+  });
+
   it('closes the whole stream when Streaming is clicked', async () => {
     render(<SubAgentIndicator toolCall={{ ...runningAnalyst, transcript }} messageId="msg-1" index={0} />);
     await userEvent.click(screen.getByRole('button', { name: 'Streaming...' }));
