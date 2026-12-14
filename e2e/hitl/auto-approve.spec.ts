@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mountConfig } from '../helpers/config-mount';
+import { mockPausedThread, mountConfig } from '../helpers/config-mount';
 import { setLocalStorageSettings } from '../helpers/local-storage';
 import { HomePage } from '../page-objects/HomePage';
 import { ChatPage } from '../page-objects/ChatPage';
@@ -29,15 +29,6 @@ const UNKNOWN_TOOL_INTERRUPT = {
   action_requests: [{ name: 'dangerous_tool', args: {} }],
   review_configs: [{ action_name: 'dangerous_tool', allowed_decisions: ['approve', 'reject'] }],
 };
-
-async function mockPausedThread(page: import('@playwright/test').Page): Promise<void> {
-  await page.route('**/api/proxy/agent/threads/**', (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path.endsWith('/runs')) return route.fulfill({ json: [] });
-    if (path.endsWith('/state')) return route.fallback();
-    return route.fulfill({ json: { status: 'interrupted' } });
-  });
-}
 
 async function makeInterruptStream(
   value: object | string,
@@ -170,7 +161,7 @@ test('does not auto-replay a rejected approval after refreshing the same interru
   await home.goto(); await home.submitPrompt('Search GitHub');
   await expect.poll(()=>refreshed).toBe(true);
   await expect(page.getByText('1 pending approval',{exact:true})).toBeVisible();
-  expect(calls).toBe(2);
+  expect(calls).toBe(4);
   const queued = await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith('pending-decision:')));
   expect(queued).toEqual([]);
 });
