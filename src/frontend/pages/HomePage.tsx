@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { v4 as uuidv4 } from 'uuid';
 import { Send } from 'lucide-react';
+import { AutosizingTextarea } from '../components/AutosizingTextarea';
 import { useAppDispatch } from '../redux/hooks';
 import { addChat, ChatItem } from '../redux/slices/chats';
 import { markChatAsClientCreated } from '../services/newChatTracker';
@@ -68,8 +69,8 @@ export function HomePage() {
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
       {/* Center content area */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6">
-        <div className="max-w-2xl w-full text-center">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-6">
+        <div className="w-full max-w-2xl shrink-0 text-center">
           {/* Greeting */}
           <div className="mb-8">
             <h1 className="text-foreground font-bold mb-3" style={{ fontSize: 'clamp(2rem, 5vw, 3rem)' }}>
@@ -117,29 +118,27 @@ export function HomePage() {
       </div>
 
       {/* Bottom input bar */}
-      <div className="border-t border-border bg-background px-6 pb-4 pt-3">
-        <div className="max-w-2xl mx-auto">
+      <div className="shrink-0 border-t border-border bg-background px-6 pb-4 pt-3">
+        <div className="mx-auto flex max-w-2xl flex-col gap-2">
           <form onSubmit={handleSubmit} aria-label="Start a new chat">
-            <div className="relative rounded-2xl border border-border bg-card shadow-card focus-within:border-primary/40 focus-within:shadow-elevated transition-all duration-200">
+            <div className="flex items-end rounded-2xl border border-border bg-card shadow-card focus-within:border-primary/40 focus-within:shadow-elevated transition-all duration-200">
               <label htmlFor="home-chat-input" className="sr-only">
                 Enter a prompt for {window.APP_DATA?.agentName || 'Agent'}
               </label>
-              <textarea
+              <AutosizingTextarea
                 id="home-chat-input"
                 autoFocus
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
                 onKeyDown={handleKeyDown}
                 placeholder={`Enter a prompt for ${window.APP_DATA?.agentName || 'Agent'}`}
-                className="w-full resize-none border-0 bg-transparent text-sm leading-relaxed min-h-[44px] max-h-[120px] px-4 py-3 pr-12 rounded-2xl placeholder:opacity-60 focus:outline-none focus:ring-0 focus:border-transparent focus:shadow-none"
-                style={{ boxShadow: 'none' }}
-                rows={1}
+                className="min-h-[44px] max-h-[120px]"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim()}
                 aria-label="Send message"
-                className={`absolute right-2.5 bottom-2.5 flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
+                className={`mb-2.5 mr-2.5 flex-shrink-0 flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
                   inputValue.trim()
                     ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm'
                     : 'bg-muted text-muted-foreground cursor-not-allowed'
