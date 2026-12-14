@@ -691,36 +691,61 @@ describe('interrupt resume safety', () => {
     unmount();
   });
 
-  it('keeps a new interrupt when the resume is cancelled after it arrives', async () => {
+  it('reconciles approvals when the resume is cancelled after a new interrupt arrives', async () => {
     const {result, unmount} = setup();
-    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockRejectedValue(new Error('should not refresh'));
+    const previous = [approval('a'), approval('b')];
+    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({
+      messages: [], interrupt: previous[0], interrupts: previous,
+    });
     const manager = getStreamingManager(THREAD_ID);
     vi.spyOn(manager, 'stream').mockImplementation(async (_request, callbacks) => {
       callbacks.onInterrupt(approval('new'));
     });
     vi.spyOn(manager, 'getStatus').mockReturnValue('cancelled');
     await act(async () => {
-      await result.current.resumeWithDecisions([{type:'approve'}], 'a');
+      await expect(result.current.resumeWithDecisions([{ type: 'approve' }], 'a'))
+        .rejects.toThrow('Approval submission was interrupted');
     });
-    expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['b', 'new']);
+    expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['a', 'b']);
     unmount();
   });
 
-  it('merges a checkpoint interrupt the cancelled resume did not deliver', async () => {
-    const {result, unmount} = setup();
-    const extra = approval('extra');
-    vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({
-      messages: [], interrupt: extra, interrupts: [approval('b'), approval('new'), extra],
-    });
+  it('drains a resumed stream with multiple approvals before reading the saved pause', async () => {
+    const { result, unmount } = setup();
+    const pending = [approval('b'), approval('c'), approval('d'), approval('e')];
+    const readState = vi.spyOn(agentRest, 'getThreadStateAndInterrupt').mockResolvedValue({
+      messages: [], interrupt: pending[0], interrupts: pending,
+    }).mockClear();
     const manager = getStreamingManager(THREAD_ID);
-    vi.spyOn(manager, 'stream').mockImplementation(async (_request, callbacks) => {
-      callbacks.onInterrupt(approval('new'));
+    const cancel = vi.spyOn(manager, 'cancel');
+    let stream!: Parameters<typeof manager.stream>[1];
+    let finish!: () => void;
+    vi.spyOn(manager, 'stream').mockImplementationOnce(async (_request, callbacks) => {
+      stream = callbacks;
+      stream.onStatusChange('streaming');
+      await new Promise<void>(resolve => { finish = resolve; });
+      stream.onStatusChange('idle');
+      stream.onDone();
     });
-    vi.spyOn(manager, 'getStatus').mockReturnValue('cancelled');
+
+    let resume!: Promise<void>;
+    act(() => {
+      resume = result.current.resumeWithDecisions([{ type: 'approve' }], 'a');
+      stream.onInterrupt(approval('c'));
+      stream.onInterrupt(approval('d'));
+    });
+    expect(cancel).not.toHaveBeenCalled();
+    expect(readState).not.toHaveBeenCalled();
+    expect(result.current.isResuming).toBe(true);
+    expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['b', 'c', 'd']);
+
     await act(async () => {
-      await result.current.resumeWithDecisions([{type:'approve'}], 'a');
+      finish();
+      await resume;
     });
-    expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['b', 'new', 'extra']);
+    expect(readState).toHaveBeenCalledExactlyOnceWith(THREAD_ID);
+    expect(result.current.isResuming).toBe(false);
+    expect(result.current.pendingInterrupts.map(item => item.id)).toEqual(['b', 'c', 'd', 'e']);
     unmount();
   });
 
