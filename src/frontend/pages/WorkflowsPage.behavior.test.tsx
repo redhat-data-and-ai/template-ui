@@ -80,7 +80,9 @@ async function openCreateForm() {
 function fillRequired(dialog: HTMLElement, account = 'reports') {
   fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Summarize' } });
-  fireEvent.change(within(dialog).getByLabelText(/Cron Schedule/), { target: { value: '0 9 * * MON' } });
+  // Select weekly frequency so cron becomes "0 9 * * MON"
+  const freqSelect = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+  fireEvent.change(freqSelect, { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: account } });
 }
 
@@ -118,7 +120,8 @@ async function registerAccount(username: string) {
 }
 
 function optionNames(form: HTMLElement) {
-  return within(form).getAllByRole('option').map(option => option.textContent);
+  const saSelect = within(form).getByRole('combobox', { name: /Service Account/ });
+  return within(saSelect).getAllByRole('option').map(option => option.textContent);
 }
 
 beforeEach(() => {
@@ -460,11 +463,11 @@ describe('edit schedule', () => {
     expect(getWorkflow).toHaveBeenCalledWith('report');
     expect(within(dialog).getByText('Update the schedule, prompt, or notification settings.')).toBeVisible();
     expect(within(dialog).getByLabelText(/Schedule Name/)).toBeDisabled();
-    expect(within(dialog).getByLabelText(/Cron Schedule/)).toHaveValue('');
     expect(within(dialog).queryByRole('checkbox', { name: /I accept responsibility/ })).not.toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
 
-    fireEvent.change(within(dialog).getByLabelText(/Cron Schedule/), { target: { value: '0 8 * * *' } });
+    // Change hour from 9 (default) to 8 → cron becomes "0 8 * * *"
+    fireEvent.change(within(dialog).getByLabelText(/Hour/), { target: { value: '8' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Notifications' }));
     expect(within(dialog).getByLabelText('In-App Notifications')).not.toBeChecked();
     expect(within(dialog).getByLabelText(/Recipients/)).toHaveValue('team@acme.com');
@@ -575,7 +578,7 @@ describe('create schedule form', () => {
     const showError = (message: string) => within(dialog).getByText(message);
 
     submitForm(dialog);
-    expect(showError('Name, prompt, and cron are required.')).toBeVisible();
+    expect(showError('Name and prompt are required.')).toBeVisible();
 
     fillRequired(dialog, '');
     submitForm(dialog);
@@ -620,7 +623,7 @@ describe('create schedule form', () => {
     const created = deferred<{ id: string; status: string }>();
     vi.mocked(createWorkflow).mockReturnValue(created.promise);
     const dialog = await openCreateForm();
-    expect(within(dialog).getByText(/Schedule your agent to run on a cron/)).toBeVisible();
+    expect(within(dialog).getByText(/Schedule your agent to run on a recurring schedule/)).toBeVisible();
     fillRequired(dialog);
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Weekly summary' } });
     acceptConsent(dialog);

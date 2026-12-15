@@ -1,5 +1,10 @@
 import { buildAppPath } from '../lib/app-paths';
 
+export interface ScheduleOptions {
+  timezone?: string;
+  overlap_policy?: 'skip' | 'allow' | 'cancel';
+}
+
 export interface CreateWorkflowInput {
   name: string;
   prompt: string;
@@ -11,6 +16,7 @@ export interface CreateWorkflowInput {
   notification?: NotificationConfig;
   auto_approve?: boolean;
   consent_accepted?: boolean;
+  schedule?: ScheduleOptions;
 }
 
 export interface NotificationConfig {
@@ -108,6 +114,7 @@ export interface WorkflowDetail {
   auto_approve: boolean;
   paused: boolean;
   notification?: NotificationConfig;
+  schedule?: ScheduleOptions;
 }
 
 export async function getWorkflow(id: string): Promise<WorkflowDetail> {
@@ -122,6 +129,7 @@ export async function updateWorkflow(id: string, updates: {
   prompt?: string; cron?: string; service_account?: string;
   description?: string; timeout_minutes?: number; retries?: number;
   notification?: NotificationConfig;
+  schedule?: ScheduleOptions;
 }): Promise<void> {
   const res = await wfFetch(`${base()}/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(updates) });
   if (!res.ok) {
