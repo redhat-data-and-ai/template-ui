@@ -139,12 +139,23 @@ function parseMetadataPayload(parsed: unknown): SSEMetadataPayload | null {
 
 export class SSEProcessor {
   private buffer = '';
+  /** A chunk ended in "\r"; it may be the first half of a "\r\n" split across network chunks. */
+  private pendingCR = false;
 
   /**
    * Feed decoded text from a ReadableStream chunk; returns all complete SSE events parsed so far.
+   * Accepts \n, \r\n and \r line endings (proxies and sse-starlette emit \r\n).
    */
   feed(text: string): SSEEvent[] {
-    this.buffer += text;
+    if (this.pendingCR) {
+      text = '\r' + text;
+      this.pendingCR = false;
+    }
+    if (text.endsWith('\r')) {
+      text = text.slice(0, -1);
+      this.pendingCR = true;
+    }
+    this.buffer += text.replace(/\r\n?/g, '\n');
     const events: SSEEvent[] = [];
     const segments = this.buffer.split('\n\n');
     this.buffer = segments.pop() ?? '';
@@ -210,5 +221,6 @@ export class SSEProcessor {
 
   reset(): void {
     this.buffer = '';
+    this.pendingCR = false;
   }
 }

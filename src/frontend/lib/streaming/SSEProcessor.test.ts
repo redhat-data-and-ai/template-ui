@@ -234,6 +234,34 @@ describe('SSEProcessor', () => {
     expect(events).toHaveLength(1);
     expect(events[0].kind).toBe('chunk');
   });
+  // ── Line endings ─────────────────────────────────────────────────────────
+  it('parses events framed with CRLF', () => {
+    const body = `data: ${JSON.stringify({ type: 'token', content: 'A', chunk_id: 0 })}\r\n\r\n`
+      + `data: ${JSON.stringify({ type: 'token', content: 'B', chunk_id: 1 })}\r\n\r\n`;
+    const events = proc.feed(body);
+    expect(events.map((e) => e.kind)).toEqual(['chunk', 'chunk']);
+  });
+
+  it('handles a CRLF pair split across chunks without inventing an event boundary', () => {
+    const payload = JSON.stringify({ type: 'token', content: 'A', chunk_id: 0 });
+    expect(proc.feed(`data: ${payload}\r\n\r`)).toEqual([]);
+    const events = proc.feed('\n');
+    expect(events.map((e) => e.kind)).toEqual(['chunk']);
+    // Same wire bytes split at every position must yield exactly one event.
+    const wire = `data: ${payload}\r\n\r\n`;
+    for (let cut = 1; cut < wire.length; cut++) {
+      const p = new SSEProcessor();
+      expect([...p.feed(wire.slice(0, cut)), ...p.feed(wire.slice(cut))]).toHaveLength(1);
+    }
+  });
+
+  it('reset() drops a held-back trailing CR', () => {
+    proc.feed('data: x\r');
+    proc.reset();
+    const events = proc.feed(makeData({ type: 'token', content: 'A', chunk_id: 0 }));
+    expect(events).toHaveLength(1);
+  });
+
 });
 
 
@@ -241,4 +269,5 @@ it('preserves IDs for each interrupt in a multi-interrupt stream', () => {
   const processor = new SSEProcessor();
   const events = processor.feed(['a','b'].map((id,chunk_id) => `data: ${JSON.stringify({type:'interrupt',content:{id,value:`Approve ${id}`,resumable:true},chunk_id})}\n\n`).join(''));
   expect(events.map(event => event.kind === 'chunk' && event.data.type === 'interrupt' ? event.data.content.id : null)).toEqual(['a','b']);
+
 });
