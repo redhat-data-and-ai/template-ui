@@ -1079,7 +1079,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
               <div>
                 <label htmlFor="wf-tz" className="block text-xs text-muted-foreground mb-1">Timezone</label>
                 <select id="wf-tz" value={timezone} onChange={(e) => setTimezone(e.target.value)} disabled={isEdit} className={inputClass}>
-                  {TIMEZONES.map(tz => <option key={tz} value={tz}>{tz}</option>)}
+                  {(TIMEZONES.includes(timezone) ? TIMEZONES : [timezone, ...TIMEZONES]).map(tz => <option key={tz} value={tz}>{tz}</option>)}
                 </select>
                 {isEdit && <p className="text-[11px] text-muted-foreground mt-0.5">Timezone cannot be changed after creation.</p>}
               </div>
