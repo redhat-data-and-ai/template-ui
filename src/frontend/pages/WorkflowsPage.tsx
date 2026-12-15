@@ -863,7 +863,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
     setError('');
     try {
       const notification = buildNotificationConfig();
-      const scheduleOpts = timezone !== 'UTC' ? { timezone } : undefined;
+      const scheduleOpts = timezone !== 'UTC' ? { cron, timezone } : undefined;
       if (isEdit) {
         await updateWorkflow(name, {
           prompt: prompt || undefined,
