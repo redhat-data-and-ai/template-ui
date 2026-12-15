@@ -468,6 +468,7 @@ describe('edit schedule', () => {
 
     // Change hour from 9 (default) to 8 → cron becomes "0 8 * * *"
     fireEvent.change(within(dialog).getByLabelText(/Hour/), { target: { value: '8' } });
+    fireEvent.blur(within(dialog).getByLabelText(/Hour/));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Notifications' }));
     expect(within(dialog).getByLabelText('In-App Notifications')).not.toBeChecked();
     expect(within(dialog).getByLabelText(/Recipients/)).toHaveValue('team@acme.com');
