@@ -104,6 +104,13 @@ async function routes(fastify: FastifyInstance) {
   });
 
   fastify.get("/auth/refresh", AUTH_ROUTE_RATE_LIMIT, async (request, reply) => {
+    const isXhr = request.headers['sec-fetch-dest'] === 'empty'
+      || request.headers['x-requested-with'] === 'XMLHttpRequest';
+
+    if (!isXhr) {
+      return reply.redirect('/');
+    }
+
     const token = (request as any).session.token;
     if (!token) {
       return reply.code(401).send({ message: "NoSession" });
@@ -124,11 +131,7 @@ async function routes(fastify: FastifyInstance) {
 
         (request as any).session.token = newAccessToken.token;
 
-        const isXhr = request.headers['sec-fetch-dest'] === 'empty'
-          || request.headers['x-requested-with'] === 'XMLHttpRequest';
-        return reply.send(isXhr
-          ? { message: "RefreshedToken", token: newAccessToken.token }
-          : { message: "RefreshedToken" });
+        return reply.send({ message: "RefreshedToken", token: newAccessToken.token });
       } catch (refreshError) {
         fastify.log.error({ err: refreshError }, 'Token refresh failed');
         return reply.code(401).send({ message: "RefreshFailed" });
