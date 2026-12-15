@@ -846,6 +846,8 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   const validationError = (): string | undefined => {
     if (!name || !prompt) return 'Name and prompt are required.';
     if (!cron) return 'Schedule is required.';
+    if (schedHour < 0 || schedHour > 23) return 'Hour must be between 0 and 23.';
+    if (schedMinute < 0 || schedMinute > 59) return 'Minute must be between 0 and 59.';
     if (frequency === 'weekly' && daysOfWeek.length === 0) return 'Select at least one day of the week.';
     if (!accounts.includes(sa)) return 'Select a registered service account.';
     if (retries < 1) return 'At least 1 retry is required.';
