@@ -1193,11 +1193,11 @@ export function useStreamingAPI(threadId: string) {
             if (item.id === interruptId) return;
             sawNewInterrupt = true;
             remaining.set(item.id, item);
+            // Aegra can emit approvals before committing the pause. Let the stream finish.
             dispatch(updateStreamingState({
               chatId: threadId,
-              state: { pendingInterrupt: item, isConnected: false, isThinking: false },
+              state: { pendingInterrupt: item, isThinking: false },
             }));
-            managerRef.current?.cancel();
           },
           onError(error) { failure = error; },
           onStatusChange(status) {
@@ -1218,7 +1218,7 @@ export function useStreamingAPI(threadId: string) {
           resume: true,
           resumeResponses: { [interruptId]: response },
         }, callbacks);
-        if (manager.getStatus() === 'cancelled' && !sawNewInterrupt) {
+        if (manager.getStatus() === 'cancelled') {
           failure = new Error('Approval submission was interrupted.');
         }
         if (failure) throw failure;
