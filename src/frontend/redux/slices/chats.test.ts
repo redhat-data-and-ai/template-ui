@@ -476,6 +476,24 @@ describe('chats slice — subagent transcript', () => {
     expect(parentTool(s).transcript?.[0].content).toBe('Hello');
   });
 
+  it('appends a live token that matches the start of the text already shown', () => {
+    let s = withSubagentCard();
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Hello', part: 'text',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Hello', part: 'thinking',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'H', part: 'text',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'H', part: 'thinking',
+    }));
+    expect(parentTool(s).transcript?.[0].content).toBe('HelloH');
+    expect(parentTool(s).transcript?.[0].thinking).toBe('HelloH');
+  });
+
   it('fills empty tool arguments when the same call arrives with its SQL', () => {
     let s = withSubagentCard();
     s = chatsReducer(s, appendSubagentTranscript({

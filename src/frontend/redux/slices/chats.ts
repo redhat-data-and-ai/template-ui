@@ -99,10 +99,10 @@ function hasArgs(args: Record<string, unknown> | undefined): boolean {
 function mergeStreamText(current: string, incoming: string, replace: boolean): string {
   if (!current) return incoming;
   if (!incoming) return current;
+  if (!replace) return current + incoming;
   if (incoming.startsWith(current)) return incoming;
   if (current.startsWith(incoming)) return current;
-  if (replace) return incoming;
-  return current + incoming;
+  return incoming;
 }
 
 function transcriptEntry(transcript: SubagentTranscriptEntry[], messageId: string): SubagentTranscriptEntry {
@@ -213,7 +213,7 @@ const chatsSlice = createSlice({
       if (part === 'thinking') {
         entry.thinking = mergeStreamText(entry.thinking ?? '', content ?? '', Boolean(replace));
       } else if (content) {
-        entry.content = mergeStreamText(entry.content ?? '', content, false);
+        entry.content = mergeStreamText(entry.content ?? '', content, Boolean(replace));
       }
       if (Array.isArray(toolCalls) && toolCalls.length > 0) {
         if (!entry.tool_calls?.length) {
