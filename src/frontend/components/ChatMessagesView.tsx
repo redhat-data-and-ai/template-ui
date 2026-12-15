@@ -614,6 +614,7 @@ export interface TurnToolCall {
   content?: unknown;
   status?: string;
   mcpApp?: unknown;
+  transcript?: unknown[];
 }
 
 export type TurnThoughtItem =
@@ -647,6 +648,42 @@ function messagePieces(message: Message): Array<
   return pieces;
 }
 
+type TranscriptEntry = {
+  id?: string;
+  thinking?: string;
+  content?: string;
+  tool_calls?: Array<{ id?: string }>;
+};
+
+function transcriptEntries(value: unknown): TranscriptEntry[] {
+  return Array.isArray(value) ? value as TranscriptEntry[] : [];
+}
+
+/** A later tool update often has no thought. Keep the thought already on the card. */
+function mergeTranscriptEntries(current: unknown, incoming: unknown): TranscriptEntry[] {
+  const merged = transcriptEntries(current).map((entry) => ({
+    ...entry,
+    ...(entry.tool_calls ? { tool_calls: [...entry.tool_calls] } : {}),
+  }));
+  for (const entry of transcriptEntries(incoming)) {
+    const match = entry.id ? merged.find((item) => item.id === entry.id) : undefined;
+    if (!match) {
+      merged.push({ ...entry });
+      continue;
+    }
+    if (entry.thinking) match.thinking = entry.thinking;
+    if (entry.content) match.content = entry.content;
+    if (entry.tool_calls?.length) {
+      const calls = match.tool_calls ?? [];
+      for (const call of entry.tool_calls) {
+        if (!call.id || !calls.some((item) => item.id === call.id)) calls.push(call);
+      }
+      match.tool_calls = calls;
+    }
+  }
+  return merged;
+}
+
 /** Sentence stays outside. Later thoughts and tool calls stay in one block, in arrival order. */
 export function buildTurnSegments(messages: Message[]): TurnSegment[] {
   const pieces: Array<
@@ -671,7 +708,18 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
         }
         const previous = toolListById.get(tool.id);
         if (previous) {
-          previous[toolIndexById.get(tool.id) ?? 0] = tool;
+          const index = toolIndexById.get(tool.id) ?? 0;
+          const prior = previous[index] as TurnToolCall & { transcript?: unknown[] };
+          const next = tool as TurnToolCall & { transcript?: unknown[] };
+          const priorArgsEmpty = prior.args == null || Object.keys(prior.args).length === 0;
+          const nextArgsEmpty = next.args == null || Object.keys(next.args ?? {}).length === 0;
+          previous[index] = {
+            ...prior,
+            ...next,
+            args: priorArgsEmpty && !nextArgsEmpty ? next.args : (nextArgsEmpty ? prior.args : next.args),
+            content: next.content != null ? next.content : prior.content,
+            transcript: mergeTranscriptEntries(prior.transcript, next.transcript),
+          };
           continue;
         }
         toolListById.set(tool.id, tools);
@@ -679,6 +727,29 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
         tools.push(tool);
       }
       if (tools.length > 0) pieces.push({ kind: 'tools', tools });
+    }
+  }
+  const namedSubagent = pieces.flatMap((piece) => piece.kind === 'tools' ? piece.tools : [])
+    .find((tool) => isSubAgentToolCall(tool));
+  if (namedSubagent) {
+    const bareTasks = pieces.flatMap((piece) => piece.kind === 'tools' ? piece.tools : [])
+      .filter((tool) => tool !== namedSubagent
+        && tool.name === 'task'
+        && (tool.args == null || Object.keys(tool.args).length === 0));
+    let transcript = namedSubagent.transcript;
+    for (const tool of bareTasks) transcript = mergeTranscriptEntries(transcript, tool.transcript);
+    const shown = { ...namedSubagent, transcript };
+    for (const piece of pieces) {
+      if (piece.kind !== 'tools') continue;
+      piece.tools = piece.tools.flatMap((tool) => {
+        if (tool === namedSubagent) return [shown];
+        if (bareTasks.includes(tool)) return [];
+        return [tool];
+      });
+    }
+    for (let index = pieces.length - 1; index >= 0; index -= 1) {
+      const piece = pieces[index];
+      if (piece.kind === 'tools' && piece.tools.length === 0) pieces.splice(index, 1);
     }
   }
   const segments: TurnSegment[] = [];

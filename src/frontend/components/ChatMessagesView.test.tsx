@@ -4,7 +4,7 @@ import { render, screen, act, fireEvent, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import type { Message } from '@langchain/langgraph-sdk';
-import { ChatMessagesView } from './ChatMessagesView';
+import { ChatMessagesView, buildTurnSegments } from './ChatMessagesView';
 import chatsReducer from '../redux/slices/chats';
 import configReducer from '../redux/slices/config';
 import personalizationReducer from '../redux/slices/personalization';
@@ -524,5 +524,42 @@ describe('ChatMessagesView — clarifying question placement', () => {
 
     expect(screen.queryByText('No preference. Continue with the most reasonable choice.')).not.toBeInTheDocument();
     expect(screen.getByText('kg')).toBeInTheDocument();
+  });
+});
+
+describe('buildTurnSegments', () => {
+  it('keeps the thought when a later tool update has none', () => {
+    const messages = [
+      {
+        type: 'ai',
+        id: 'm1',
+        content: '',
+        tool_calls: [{
+          id: 'task-1',
+          name: 'task',
+          args: { subagent_type: 'initiative-scoring' },
+          transcript: [{ id: 'note', thinking: 'Let me look', content: 'Checking' }],
+        }],
+      },
+      {
+        type: 'ai',
+        id: 'm2',
+        content: '',
+        tool_calls: [{
+          id: 'task-1',
+          name: 'task',
+          args: { subagent_type: 'initiative-scoring' },
+          transcript: [{ id: 'note', content: 'Checking', tool_calls: [{ id: 'sql-1', name: 'execute_sql' }] }],
+        }],
+      },
+    ] as Message[];
+
+    const tools = buildTurnSegments(messages).flatMap((segment) => (
+      segment.type === 'thought' ? segment.items.flatMap((item) => item.kind === 'tools' ? item.tools : []) : []
+    ));
+    const transcript = tools[0]?.transcript as Array<{ thinking?: string; tool_calls?: unknown[] }>;
+
+    expect(transcript[0].thinking).toBe('Let me look');
+    expect(transcript[0].tool_calls).toHaveLength(1);
   });
 });

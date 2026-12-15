@@ -96,6 +96,15 @@ function hasArgs(args: Record<string, unknown> | undefined): boolean {
   return args != null && Object.keys(args).length > 0;
 }
 
+function mergeStreamText(current: string, incoming: string, replace: boolean): string {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  if (incoming.startsWith(current)) return incoming;
+  if (current.startsWith(incoming)) return current;
+  if (replace) return incoming;
+  return current + incoming;
+}
+
 function transcriptEntry(transcript: SubagentTranscriptEntry[], messageId: string): SubagentTranscriptEntry {
   const existing = messageId ? transcript.find((entry) => entry.id === messageId) : transcript.at(-1);
   if (existing) return existing;
@@ -151,10 +160,31 @@ const chatsSlice = createSlice({
             | (Message & { tool_calls?: unknown[] })
             | undefined;
           if (existing) {
-            const incomingTools = (message as { tool_calls?: unknown[] }).tool_calls;
-            const alreadyHasTools = Array.isArray(existing.tool_calls) && existing.tool_calls.length > 0;
-            if (Array.isArray(incomingTools) && incomingTools.length > 0 && !alreadyHasTools) {
-              existing.tool_calls = deepClone(incomingTools);
+            const incomingTools = (message as { tool_calls?: ToolCallRecord[] }).tool_calls;
+            const currentTools = existing.tool_calls as ToolCallRecord[] | undefined;
+            if (Array.isArray(incomingTools) && incomingTools.length > 0) {
+              if (!Array.isArray(currentTools) || currentTools.length === 0) {
+                existing.tool_calls = deepClone(incomingTools);
+              } else {
+                for (const incoming of incomingTools) {
+                  if (!incoming || typeof incoming !== 'object') continue;
+                  const match = incoming.id
+                    ? currentTools.find((tool) => tool.id === incoming.id)
+                    : undefined;
+                  if (!match) {
+                    currentTools.push(deepClone(incoming));
+                    continue;
+                  }
+                  const incomingArgsEmpty = incoming.args == null || Object.keys(incoming.args).length === 0;
+                  const matchArgsEmpty = match.args == null || Object.keys(match.args).length === 0;
+                  if (matchArgsEmpty && !incomingArgsEmpty) match.args = deepClone(incoming.args);
+                  if (match.content == null && incoming.content != null) match.content = incoming.content;
+                  if ((!match.transcript || match.transcript.length === 0)
+                    && incoming.transcript && incoming.transcript.length > 0) {
+                    match.transcript = deepClone(incoming.transcript);
+                  }
+                }
+              }
             }
             return;
           }
@@ -181,9 +211,9 @@ const chatsSlice = createSlice({
       if (!Array.isArray(parent.transcript)) parent.transcript = [];
       const entry = transcriptEntry(parent.transcript, messageId ?? '');
       if (part === 'thinking') {
-        entry.thinking = replace ? (content ?? '') : (entry.thinking ?? '') + (content ?? '');
+        entry.thinking = mergeStreamText(entry.thinking ?? '', content ?? '', Boolean(replace));
       } else if (content) {
-        entry.content = (entry.content ?? '') + content;
+        entry.content = mergeStreamText(entry.content ?? '', content, false);
       }
       if (Array.isArray(toolCalls) && toolCalls.length > 0) {
         if (!entry.tool_calls?.length) {
@@ -215,10 +245,25 @@ const chatsSlice = createSlice({
           if (toolCall?.name && isSubAgentToolCall({ name: toolCall.name, args: toolCall.args })) cards.push(toolCall);
         }
       }
+      const thoughts = new Map<string, string>();
+      for (const message of chat.messages) {
+        const toolCalls = (message as Message & { tool_calls?: ToolCallRecord[] }).tool_calls;
+        if (!Array.isArray(toolCalls)) continue;
+        for (const toolCall of toolCalls) {
+          for (const entry of toolCall.transcript ?? []) {
+            if (entry.id && entry.thinking) thoughts.set(entry.id, entry.thinking);
+          }
+        }
+      }
+      const withThought = (entry: SubagentTranscriptEntry): SubagentTranscriptEntry => {
+        if (entry.thinking || !entry.id) return entry;
+        const thinking = thoughts.get(entry.id);
+        return thinking ? { ...entry, thinking } : entry;
+      };
       const used = new Set<number>();
       const claim = (card: ToolCallRecord, index: number) => {
         used.add(index);
-        const saved = transcripts[index]?.entries ?? [];
+        const saved = (transcripts[index]?.entries ?? []).map(withThought);
         if (saved.length === 0) return;
         const current = Array.isArray(card.transcript) ? card.transcript : [];
         if (current.length === 0) {

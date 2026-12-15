@@ -62,6 +62,8 @@ export function ChatPage({ threadId }: { threadId: string }) {
   const [historicalActivities, setHistoricalActivities] = useState<Record<string, ProcessedEvent[]>>({});
   const [hydrating, setHydrating] = useState(false);
   const hydratedThreadRef = useRef<string | null>(null);
+  const localMessagesRef = useRef<Message[]>(currentChat?.messages ?? []);
+  localMessagesRef.current = currentChat?.messages ?? [];
 
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLDivElement>(null);
@@ -107,7 +109,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
   const needsServerRefresh = hasMessages && hasStreamError && isNotStreaming;
 
   useEffect(() => {
-    if (!chatId || hydrating) return;
+    if (!chatId || hydrating || chatsLoading) return;
     const locState = location.state as Record<string, unknown> | null;
     if (locState?.initialPrompt != null || isClientCreatedChat(chatId)) {
       // New threads are hydrated by their first stream
@@ -118,7 +120,6 @@ export function ChatPage({ threadId }: { threadId: string }) {
     if (hydratedThreadRef.current === chatId && !needsServerRefresh) return;
 
     let cancelled = false;
-    const localMessages = currentChat?.messages ?? [];
     const manager = getStreamingManager(chatId);
     const generation = manager.getResumeGeneration();
     setHydrating(true);
@@ -137,7 +138,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
         }
         hydratedThreadRef.current = chatId;
         if (msgs.length > 0) {
-          const kept = withLocalTranscripts(localMessages, msgs);
+          const kept = withLocalTranscripts(localMessagesRef.current, msgs);
           dispatch(updateChat({
             id: chatId,
             updates: {
@@ -183,7 +184,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
 
     return () => { cancelled = true; setHydrating(false); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, feedbackUserId, needsServerRefresh, thread.isLoading, thread.isResuming]);
+  }, [chatId, chatsLoading, feedbackUserId, needsServerRefresh, thread.isLoading, thread.isResuming]);
 
   useEffect(() => {
     if (!chatId || hydrating || isClientCreatedChat(chatId)) return;

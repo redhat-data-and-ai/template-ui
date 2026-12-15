@@ -39,4 +39,34 @@ describe('chatStorage', () => {
     );
     expect(chatStorage.loadChats()[0]).not.toHaveProperty('_prevProjectId');
   });
+
+  it('uses the older chat-address save when the current save has no subagent text', () => {
+    window.history.pushState({}, '', '/chat/thread-1');
+    const transcript = [{ id: 'sub-1', content: 'Already shown' }];
+    localStorage.setItem(
+      'dataverse-ai-chats:chat/thread-1',
+      JSON.stringify([{
+        id: 'thread-1',
+        title: 'Chat',
+        preview: '',
+        messages: [{
+          type: 'ai',
+          tool_calls: [{ id: 'task', name: 'task', args: { subagent_type: 'researcher' }, transcript }],
+        }],
+      }]),
+    );
+    localStorage.setItem(
+      'dataverse-ai-chats',
+      JSON.stringify([{
+        id: 'thread-1',
+        title: 'Chat',
+        preview: '',
+        messages: [{ type: 'ai', tool_calls: [{ id: 'task', name: 'task', args: {} }] }],
+      }]),
+    );
+
+    const loaded = chatStorage.loadChats().find((chat) => chat.id === 'thread-1');
+    expect((loaded?.messages[0] as { tool_calls: Array<{ transcript?: unknown }> }).tool_calls[0].transcript).toEqual(transcript);
+    window.history.pushState({}, '', '/');
+  });
 });

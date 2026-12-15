@@ -154,6 +154,35 @@ describe('chats slice — appendMessageToChat', () => {
     expect(stored.tool_calls).toEqual(card.tool_calls);
   });
 
+  it('fills an empty task name and keeps the stream already on that call', () => {
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    const transcript = [{ id: 'sub-1', content: 'Already shown' }];
+    s = chatsReducer(s, appendMessageToChat({
+      chatId: 'c1',
+      message: asMsg({
+        type: 'ai',
+        content: '',
+        id: 'msg-1',
+        tool_calls: [{ id: 'task-1', name: 'task', args: {}, transcript }],
+      }),
+    }));
+    s = chatsReducer(s, appendMessageToChat({
+      chatId: 'c1',
+      message: asMsg({
+        type: 'ai',
+        content: '',
+        id: 'msg-1',
+        tool_calls: [{ id: 'task-1', name: 'task', args: { subagent_type: 'initiative-scoring' } }],
+      }),
+    }));
+    const stored = (s.chats[0].messages[0] as TestMessage).tool_calls![0] as {
+      args?: Record<string, unknown>;
+      transcript?: unknown;
+    };
+    expect(stored.args).toEqual({ subagent_type: 'initiative-scoring' });
+    expect(stored.transcript).toEqual(transcript);
+  });
+
   it('keeps a streamed thought separate from the answer', () => {
     let s = chatsReducer(initialState(), addChat(makeChat('c1')));
     const started: TestMessage = { type: 'ai', content: '', thinking: 'Let', id: 'msg-1', tool_calls: [] };
@@ -339,6 +368,46 @@ describe('chats slice — subagent transcript', () => {
     expect(tools[1].transcript?.[0].content).toBe('First answer');
   });
 
+  it('keeps an on-screen thought when the saved entry has none', () => {
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    s = chatsReducer(s, appendMessageToChat({
+      chatId: 'c1',
+      message: asMsg({
+        type: 'ai',
+        content: '',
+        id: 'local-1',
+        tool_calls: [{
+          id: 'call-local',
+          name: 'task',
+          args: { subagent_type: 'publisher', description: 'Other work' },
+          transcript: [{ id: 'sub-1', thinking: 'Let me look', content: 'Checking' }],
+        }],
+      }),
+    }));
+    s = chatsReducer(s, appendMessageToChat({
+      chatId: 'c1',
+      message: asMsg({
+        type: 'ai',
+        content: '',
+        id: 'orch-1',
+        tool_calls: [{
+          id: 'call-server',
+          name: 'task',
+          args: { subagent_type: 'initiative-scoring', description: 'Score accounts' },
+        }],
+      }),
+    }));
+    s = chatsReducer(s, attachSubagentTranscripts({
+      chatId: 'c1',
+      transcripts: [{
+        delegation: 'Score accounts',
+        entries: [{ id: 'sub-1', content: 'Checking' }],
+      }],
+    }));
+    const serverCard = (s.chats[0].messages[1] as TestMessage).tool_calls![0];
+    expect(serverCard.transcript?.[0].thinking).toBe('Let me look');
+  });
+
   it('keeps local text and adds a saved entry that is not on screen', () => {
     let s = withSubagentCard();
     s = chatsReducer(s, appendSubagentTranscript({
@@ -381,6 +450,30 @@ describe('chats slice — subagent transcript', () => {
     expect(entry?.thinking).toBe('Replaced thought');
     expect(entry?.content).toBe('Keep this');
     expect(entry?.tool_calls?.[0].args).toEqual({ sql: 'select 1' });
+  });
+
+  it('replaces card text when a joined stream sends the whole answer', () => {
+    let s = withSubagentCard();
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Hel', part: 'text',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1',
+      content: 'Hello', part: 'text', replace: true,
+    }));
+    expect(parentTool(s).transcript?.[0].content).toBe('Hello');
+  });
+
+  it('keeps the longer answer when a later chunk is only its prefix', () => {
+    let s = withSubagentCard();
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1', content: 'Hello', part: 'text',
+    }));
+    s = chatsReducer(s, appendSubagentTranscript({
+      chatId: 'c1', toolCallId: 'call-parent', messageId: 'sub-1',
+      content: 'Hel', part: 'text', replace: true,
+    }));
+    expect(parentTool(s).transcript?.[0].content).toBe('Hello');
   });
 
   it('fills empty tool arguments when the same call arrives with its SQL', () => {

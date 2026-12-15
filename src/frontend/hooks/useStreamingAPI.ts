@@ -67,6 +67,17 @@ function dispatchSubagentMessage(
     return;
   }
   const toolCalls = message.type === 'ai' && Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const thinking = (message as { thinking?: unknown }).thinking;
+  if (typeof thinking === 'string' && thinking) {
+    dispatch(appendSubagentTranscript({
+      chatId: threadId,
+      toolCallId: parentToolCallId,
+      messageId: message.id,
+      content: thinking,
+      part: 'thinking',
+      replace: true,
+    }));
+  }
   if (toolCalls.length > 0) {
     dispatch(appendSubagentTranscript({
       chatId: threadId,
@@ -75,7 +86,6 @@ function dispatchSubagentMessage(
       toolCalls,
       replace,
     }));
-    return;
   }
   if (typeof message.content === 'string' && message.content) {
     dispatch(appendSubagentTranscript({
@@ -84,7 +94,7 @@ function dispatchSubagentMessage(
       messageId: message.id,
       content: message.content,
       part: 'text',
-      replace,
+      replace: true,
     }));
   }
 }
@@ -1459,6 +1469,19 @@ export function useStreamingAPI(threadId: string) {
       chatId: threadId,
       state: { isLoading: true, isConnected: true, error: null, currentRunId: run.run_id },
     }));
+    let savedPull: ReturnType<typeof setTimeout> | null = null;
+    const pullSavedTranscripts = () => {
+      if (savedPull) return;
+      savedPull = setTimeout(() => {
+        savedPull = null;
+        void getSubagentTranscripts(threadId).then((saved) => {
+          if (saved.length > 0) {
+            dispatch(attachSubagentTranscripts({ chatId: threadId, transcripts: saved }));
+          }
+        }).catch(() => {});
+      }, 400);
+    };
+    pullSavedTranscripts();
     await manager.attach(threadId, run.run_id, {
       onToken(content, messageId, part, subagentToolCallId, replace) {
         if (!subagentToolCallId) return;
@@ -1474,6 +1497,7 @@ export function useStreamingAPI(threadId: string) {
       onMessage(message, subagentToolCallId) {
         if (!subagentToolCallId) return;
         dispatchSubagentMessage(dispatch, threadId, message, subagentToolCallId, false);
+        pullSavedTranscripts();
       },
       onInterrupt() {
         // A replayed run can repeat an old pause. A real pause comes from thread state.

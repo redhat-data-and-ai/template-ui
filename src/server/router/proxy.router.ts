@@ -92,6 +92,21 @@ function streamedAnswer(raw: Record<string, any>): string {
   return splitMessageParts(raw).answer;
 }
 
+function streamedAssistant(
+  raw: Record<string, any>,
+  toolCalls: ReturnType<typeof extractToolCalls>,
+  id: string,
+): Record<string, unknown> {
+  const parts = splitMessageParts(raw);
+  return {
+    type: 'ai',
+    content: parts.answer,
+    ...(parts.thinking ? { thinking: parts.thinking } : {}),
+    tool_calls: toolCalls,
+    id,
+  };
+}
+
 /**
  * Extract a generic MCP Apps host payload from a LangGraph tool message.
  * Prefer top-level mcpApp (agent serialization), then artifact / kwargs.
@@ -290,7 +305,7 @@ function translateMessageEvent(
           const toolCalls = extractToolCalls(msg);
           chunks.push({
             type: 'message',
-            content: { type: 'ai', content: '', tool_calls: toolCalls, id: msgId },
+            content: streamedAssistant(msg, toolCalls, msgId),
           });
         }
 
@@ -345,7 +360,7 @@ function translateMessageEvent(
         sentMsgIds.add(msgId);
         return [[{
           type: 'message',
-          content: { type: 'ai', content: '', tool_calls: toolCalls, id: msgId },
+          content: streamedAssistant(raw, toolCalls, msgId),
         }], prevPartial];
       }
       return [[], prevPartial];
@@ -643,7 +658,7 @@ try {
             chunk_id: chunkId,
             part: 'thinking',
           };
-          if (thoughtReplaced) thinkingPayload.replace = true;
+          if (thoughtReplaced || storedThinking.length === 0) thinkingPayload.replace = true;
           if (activeMessageId) thinkingPayload.message_id = activeMessageId;
           if (subagentToolCallId) thinkingPayload.subagent_tool_call_id = subagentToolCallId;
           reply.raw.write(`data: ${JSON.stringify(thinkingPayload)}\n\n`);
@@ -667,6 +682,7 @@ try {
               chunk_id: chunkId,
               part: 'text',
             };
+            if (storedPartial.length === 0) tokenPayload.replace = true;
             if (activeMessageId) tokenPayload.message_id = activeMessageId;
             if (subagentToolCallId) tokenPayload.subagent_tool_call_id = subagentToolCallId;
             reply.raw.write(`data: ${JSON.stringify(tokenPayload)}\n\n`);

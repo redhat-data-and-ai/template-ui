@@ -132,6 +132,43 @@ describe('ChatPage hydration ordering', () => {
     view.unmount();
   });
 
+  it('waits until the saved chat is loaded before keeping its subagent stream', async () => {
+    const transcript = [{ id: 'sub-1', content: 'Already shown' }];
+    const local = [{
+      type: 'ai', id: 'parent', content: '',
+      tool_calls: [{ id: 'task', name: 'task', args: { subagent_type: 'researcher' }, transcript }],
+    }];
+    const server = [{
+      type: 'ai', id: 'parent', content: '',
+      tool_calls: [{ id: 'task', name: 'task', args: { subagent_type: 'researcher' } }],
+    }];
+    const store = createTestStore();
+    vi.mocked(getThreadStateAndInterrupt).mockResolvedValue({ messages: server as any, interrupt: null, interrupts: [] });
+    vi.mocked(getSubagentTranscripts).mockResolvedValue([]);
+    vi.mocked(useStreamingAPI).mockImplementation(() => ({
+      messages: [], pendingInterrupt: null, pendingInterrupts: [], isLoading: false, isResuming: false,
+      setMessages: vi.fn(), mcpEvents: [], streamEvents: [], checkAndAutoApprove: vi.fn(),
+      resumeWithDecisions: vi.fn(), resumeInterrupt: vi.fn(), refreshInterrupts: vi.fn(),
+      stop: vi.fn(), taskSteps: [], attachLiveRun: vi.fn(),
+    }) as any);
+    const view = render(
+      <Provider store={store}><MemoryRouter><ChatPage threadId="hydration-thread" /></MemoryRouter></Provider>,
+    );
+    expect(getThreadStateAndInterrupt).not.toHaveBeenCalled();
+    act(() => {
+      store.dispatch(addChat({
+        id: 'hydration-thread', title: 'Test', timestamp: new Date().toISOString(),
+        preview: '', messages: local as any, historicalActivities: {}, feedback: {},
+      }));
+      store.dispatch(setLoadingThreads(false));
+    });
+    await waitFor(() => {
+      const call = (store.getState().chats.chats[0].messages[0] as any).tool_calls[0];
+      expect(call.transcript).toEqual(transcript);
+    });
+    view.unmount();
+  });
+
   it('approves an always-allowed tool while the parent run is still busy', async () => {
     const resumeWithDecisions = vi.fn().mockResolvedValue(undefined);
     const interrupt = {
