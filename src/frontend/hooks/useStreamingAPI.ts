@@ -340,6 +340,8 @@ export function useStreamingAPI(threadId: string) {
   }>({ streamStartTime: null, firstTokenTime: null, streamEndTime: null });
   const isStreamingTokensRef = useRef<boolean>(false);
   const userCancelledRef = useRef(false);
+  // Bumped per submit so a stale retry loop (sleeping in backoff) can't cancel a newer run.
+  const runIdRef = useRef(0);
   const streamEndedWithInterruptRef = useRef(false);
   const pendingInterruptsRef = useRef(streamingState.pendingInterrupts);
   pendingInterruptsRef.current = streamingState.pendingInterrupts;
@@ -418,10 +420,20 @@ export function useStreamingAPI(threadId: string) {
     };
   }, [clearReconnectTimers]);
 
+  // Debounced: the save re-parses and re-serialises every stored chat, too heavy to do per token.
   useEffect(() => {
     if (!threadId) return;
-    chatStorage.saveChatByThreadId(threadId, messages);
+    const t = setTimeout(() => chatStorage.saveChatByThreadId(threadId, messages), 500);
+    return () => clearTimeout(t);
   }, [messages, threadId]);
+
+  // Flush the latest messages when leaving a thread so the debounce never drops the tail.
+  useEffect(() => {
+    if (!threadId) return;
+    return () => {
+      if (messagesRef.current.length > 0) chatStorage.saveChatByThreadId(threadId, messagesRef.current);
+    };
+  }, [threadId]);
 
   const setMessages = useCallback(
     (msgs: Message[]) => {
@@ -446,9 +458,13 @@ export function useStreamingAPI(threadId: string) {
       if (!manager || !threadId) return;
 
       userCancelledRef.current = false;
+      const runId = ++runIdRef.current;
       setRetryCount(0);
       setWasInterrupted(false);
       const initialMessageCount = messagesRef.current.length;
+      // Edits truncate history before submit, so a "full response" must be judged against what was
+      // submitted (history + new human message), not the longer pre-edit message list.
+      const submittedCount = submitted.length;
 
       // Clear any pending reconnect timers and recovery poller from previous run.
       clearReconnectTimers();
@@ -845,7 +861,7 @@ export function useStreamingAPI(threadId: string) {
                 dispatch(resolveAllPendingToolCalls({ chatId: threadId }));
               }
               lastSuccessfulConnectionRef.current = Date.now();
-              const gotFullResponse = messagesRef.current.length > initialMessageCount + 1;
+              const gotFullResponse = messagesRef.current.length > submittedCount;
               if (gotFullResponse && recoveryIntervalRef.current) {
                 clearInterval(recoveryIntervalRef.current);
                 recoveryIntervalRef.current = null;
@@ -1025,6 +1041,10 @@ export function useStreamingAPI(threadId: string) {
 
         setRetryCount(attempt + 1);
         await new Promise<void>((r) => setTimeout(r, computeRetryDelayMs(attempt + 1)));
+        if (runId !== runIdRef.current) {
+          _lastOutcome = 'cancelled';
+          break;
+        }
       }
 
       if (_lastOutcome === 'success' && wasClientCreated) {

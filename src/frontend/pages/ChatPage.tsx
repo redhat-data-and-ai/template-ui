@@ -479,6 +479,16 @@ export function ChatPage({ threadId }: { threadId: string }) {
   }, [thread.pendingInterrupt, thread.isResuming, thread.isLoading, autoApproveAllTools, threadId]);
 
   // Refresh approvals after recovery; decisions are never replayed automatically.
+  const healthPollRef = useRef<{ interval: ReturnType<typeof setInterval>; timeout: ReturnType<typeof setTimeout> } | null>(null);
+  const stopHealthPoll = useCallback(() => {
+    if (!healthPollRef.current) return;
+    clearInterval(healthPollRef.current.interval);
+    clearTimeout(healthPollRef.current.timeout);
+    healthPollRef.current = null;
+  }, []);
+  // Stop polling when leaving the thread / unmounting (the poll effect below re-runs on every message update).
+  useEffect(() => stopHealthPoll, [threadId, stopHealthPoll]);
+
   useEffect(() => {
     const prev = prevHealthRef.current;
     prevHealthRef.current = agentHealth.status;
@@ -489,6 +499,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
       const currentMsgCount = currentChat?.messages?.length ?? 0;
       if (currentMsgCount > 0) {
         let lastUpdateCount = currentMsgCount;
+        stopHealthPoll();
         const recoveryPoll = setInterval(async () => {
           try {
             const manager = getStreamingManager(threadId);
@@ -509,7 +520,7 @@ export function ChatPage({ threadId }: { threadId: string }) {
                 },
               }));
               manager.approvalsRefreshed();
-              clearInterval(recoveryPoll);
+              stopHealthPoll();
               return;
             }
 
@@ -525,17 +536,20 @@ export function ChatPage({ threadId }: { threadId: string }) {
               const isFinalResponse = last?.type === 'ai' && last.content &&
                 (!Array.isArray((last as any).tool_calls) || (last as any).tool_calls.length === 0);
               if (isFinalResponse) {
-                clearInterval(recoveryPoll);
+                stopHealthPoll();
               }
             }
           } catch {
             // agent may still be recovering
           }
         }, 5000);
-        setTimeout(() => clearInterval(recoveryPoll), 120000);
+        healthPollRef.current = {
+          interval: recoveryPoll,
+          timeout: setTimeout(stopHealthPoll, 120000),
+        };
       }
     }
-  }, [agentHealth.status, threadId, thread, dispatch, currentChat]);
+  }, [agentHealth.status, threadId, thread, dispatch, currentChat, stopHealthPoll]);
 
   const handleExportMarkdown = useCallback(() => {
     if (!currentChat || thread.messages.length === 0) return;

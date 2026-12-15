@@ -46,7 +46,8 @@ class ChatStorageService {
     if (threadIdChat) {
       threadIdChat.messages = messages;
     } else {
-      chats.push({
+      // newest first: saveChats keeps only the first MAX_CHATS, so pushing would drop new chats once full
+      chats.unshift({
         id: threadId,
         messages: messages,
         title: messages[messages.length - 1]?.content,
