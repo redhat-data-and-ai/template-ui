@@ -333,7 +333,7 @@ function EditModal({ wf, onClose, onSaved }: Readonly<{ wf: WorkflowSummary; onC
   const [detail, setDetail] = useState<{
     name: string; cron: string; prompt: string; description: string;
     service_account: string; timeout_minutes: number; retries: number;
-    auto_approve?: boolean; notification?: NotificationConfig;
+    auto_approve?: boolean; notification?: NotificationConfig; overlap_policy?: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -351,6 +351,7 @@ function EditModal({ wf, onClose, onSaved }: Readonly<{ wf: WorkflowSummary; onC
           retries: d.retries,
           auto_approve: d.auto_approve,
           notification: d.notification,
+          overlap_policy: d.schedule?.overlap_policy ?? 'skip',
         });
       })
       .catch((err) => {
@@ -593,7 +594,7 @@ function submitLabel(busy: boolean, isEdit: boolean): string {
 function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   onClose: () => void;
   onCreated: () => void;
-  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig };
+  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig; overlap_policy?: string };
 }>) {
   const isEdit = !!editMode;
   const [name, setName] = useState(editMode?.name || '');
@@ -608,6 +609,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   const [timeoutMin, setTimeoutMin] = useState(editMode?.timeout_minutes ?? 30);
   const [retries, setRetries] = useState(editMode?.retries ?? 3);
   const [autoApprove, setAutoApprove] = useState(editMode?.auto_approve ?? false);
+  const [overlapPolicy, setOverlapPolicy] = useState(editMode?.overlap_policy ?? 'skip');
   const [consentAccepted, setConsentAccepted] = useState(isEdit);
   const needsApproval = !isEdit && (!consentAccepted || !autoApprove);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -676,6 +678,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
           timeout_minutes: timeoutMin,
           retries,
           notification,
+          schedule: { overlap_policy: overlapPolicy as 'skip' | 'allow' | 'cancel' },
         });
       } else {
         await createWorkflow({
@@ -685,6 +688,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
           notification,
           auto_approve: autoApprove,
           consent_accepted: consentAccepted,
+          schedule: { overlap_policy: overlapPolicy as 'skip' | 'allow' | 'cancel' },
         });
       }
       onCreated();
@@ -850,6 +854,14 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                       <label htmlFor="wf-retries" className="block text-xs font-medium text-foreground mb-1">Retries</label>
                       <input id="wf-retries" name="retries" type="number" value={retries} onChange={(e) => setRetries(parseNumber(e.target.value, 3))} min={1} max={10} className={inputClass} />
                     </div>
+                  </div>
+                  <div className="mt-3">
+                    <label htmlFor="wf-overlap" className="block text-xs font-medium text-foreground mb-1">If a run is already in progress</label>
+                    <select id="wf-overlap" value={overlapPolicy} onChange={(e) => setOverlapPolicy(e.target.value)} className={inputClass}>
+                      <option value="skip">Skip — wait for the next scheduled time</option>
+                      <option value="allow">Allow — run both in parallel</option>
+                      <option value="cancel">Cancel — stop the running job and start new</option>
+                    </select>
                   </div>
                 </div>
               )}

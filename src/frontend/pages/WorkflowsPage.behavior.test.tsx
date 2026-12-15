@@ -486,6 +486,7 @@ describe('edit schedule', () => {
         channels: ['email'],
         email_recipients: 'team@acme.com',
       },
+      schedule: { overlap_policy: 'skip' },
     });
     save.resolve();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -666,6 +667,7 @@ describe('create schedule form', () => {
       },
       auto_approve: true,
       consent_accepted: true,
+      schedule: { overlap_policy: 'skip' },
     });
     created.resolve({ id: 'new-id', status: 'active' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
