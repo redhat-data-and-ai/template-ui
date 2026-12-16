@@ -1,6 +1,7 @@
 import { forwardRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp, StopCircle } from "lucide-react";
 import { Alert } from "@patternfly/react-core";
+import { AutosizingTextarea } from "./AutosizingTextarea";
 
 interface InputFormProps {
   onSubmit: (inputValue: string) => void;
@@ -51,12 +52,12 @@ export const InputForm = forwardRef<HTMLTextAreaElement, InputFormProps>(functio
           className="mb-1"
         />
       )}
-      <div className={`relative rounded-2xl border shadow-card transition-all duration-200 ${
+      <div className={`flex items-end rounded-2xl border shadow-card transition-all duration-200 ${
         isLoading
           ? "border-muted bg-muted/30"
           : "border-border bg-card focus-within:border-primary/40 focus-within:shadow-elevated"
       }`}>
-        <textarea
+        <AutosizingTextarea
           ref={ref}
           autoFocus
           value={internalInputValue}
@@ -65,11 +66,9 @@ export const InputForm = forwardRef<HTMLTextAreaElement, InputFormProps>(functio
           disabled={isLoading}
           placeholder={isLoading ? "Waiting for response..." : "Ask me anything about the data..."}
           aria-label="Type a message"
-          className={`w-full resize-none border-0 bg-transparent px-4 pt-3.5 pb-12 text-sm leading-relaxed min-h-[56px] max-h-[200px] rounded-2xl placeholder:opacity-60 focus:outline-none focus:ring-0 focus:border-transparent focus:shadow-none ${isLoading ? "cursor-not-allowed opacity-50" : ""}`}
-          style={{ boxShadow: 'none' }}
-          rows={1}
+          className={`min-h-[56px] max-h-[200px] ${isLoading ? "cursor-not-allowed opacity-50" : ""}`}
         />
-        <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+        <div className="mb-2.5 mr-2.5 flex shrink-0 items-center gap-1.5">
           {isLoading ? (
             <button
               type="button"
