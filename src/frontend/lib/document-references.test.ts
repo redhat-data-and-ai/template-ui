@@ -39,6 +39,8 @@ describe("documentReferences", () => {
     expect(fileIdFromCitationHref(`pipelines/productstrategycy26/stages/crawl/${cited}.pdf#13`)).toBe(cited);
     expect(isInAppHref("./calculate_bookings_flag.md")).toBe(true);
     expect(isInAppHref("https://docs.redhat.com/en/documentation/rhel")).toBe(false);
+    expect(isInAppHref("//docs.redhat.com/en/documentation/rhel", "http://localhost:8080")).toBe(false);
+    expect(isInAppHref("//localhost:8080/chat", "http://localhost:8080")).toBe(true);
   });
 
   it("builds a reference from retrieved chunks and the answer title", () => {

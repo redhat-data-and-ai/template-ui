@@ -113,6 +113,12 @@ describe("loadPageImages", () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
+  it("does not remember a picture tool that reported an error", async () => {
+    const callTool = vi.fn(async () => ({ isError: true, content: [{ type: "text", text: "failed" }] }));
+    await expect(loadPageImages("productstrategycy26", "chunk-error", [], callTool)).rejects.toThrow("Citation image failed");
+    expect(peekPageImage("productstrategycy26", "chunk-error")).toBeUndefined();
+  });
+
   it("remembers a picture tool that returned no image", async () => {
     const callTool = vi.fn(async () => ({ content: [{ type: "text", text: "No page image is available for chunk." }] }));
     await loadPageImages("productstrategycy26", "chunk-empty", [], callTool);

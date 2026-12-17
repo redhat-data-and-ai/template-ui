@@ -35,7 +35,7 @@ import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 import { DocumentOpenContext } from "./document-open-context";
 import { DocumentChrome } from "./DocumentReferences";
-import { citationTurns, fileIdFromCitationHref, isInAppHref, joinSplitCitationLinks } from "../lib/document-references";
+import { citationTurns, fileIdFromCitationHref, fileIdFromDocumentUrl, isInAppHref, joinSplitCitationLinks } from "../lib/document-references";
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -295,15 +295,17 @@ function turnIdFor(messages: Message[], messageIndex: number): string | null {
 }
 
 function CitationLink({ className, children, href }: MdComponentProps) {
-  const openDocument = useContext(DocumentOpenContext)?.openDocument;
+  const documents = useContext(DocumentOpenContext);
   const link = typeof href === "string" ? href : "";
   const fileId = fileIdFromCitationHref(link);
-  if (fileId) {
+  const linkedDocument = fileIdFromDocumentUrl(link);
+  const opensInViewer = Boolean(fileId) && !(linkedDocument && !documents?.hasReference(fileId));
+  if (fileId && opensInViewer) {
     return (
       <button
         type="button"
         className={cn("citation-link", className)}
-        onClick={() => openDocument?.(fileId, link)}
+        onClick={() => documents?.openDocument(fileId, link)}
       >
         {children}
       </button>

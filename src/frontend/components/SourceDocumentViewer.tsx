@@ -6,7 +6,7 @@ import rehypeSanitize from "rehype-sanitize";
 import { ChevronLeft, ChevronRight, FileText, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { markdownSanitizeSchema } from "../lib/markdown-sanitize";
 import { fileIdFromCitationHref, isInAppHref, viewerPages, viewerStartIndex, type DocumentReference } from "../lib/document-references";
-import { forgetPageImage, hasRecordedDocumentServer, loadPageImages, peekPageImage } from "../lib/processed-document";
+import { forgetPageImage, loadPageImages, peekPageImage } from "../lib/processed-document";
 import { callMcpAppTool, McpAuthorizationRequired } from "../services/mcp-apps-api";
 import { openMcpOAuthPopup, startMcpOAuthConnect, verifyMcpOAuthConnected } from "../services/mcp-oauth-api";
 import type { CitationImage } from "../../server/citation-images";
@@ -165,10 +165,15 @@ function pageCaption(page: number | null, index: number, count: number): string 
   return [label, where].filter(Boolean).join(" · ");
 }
 
+function startingChunkId(pages: ReturnType<typeof viewerPages>, fileId: string, href: string): string | null {
+  return pages[viewerStartIndex(pages, fileId, href)]?.chunkId ?? null;
+}
+
 export function SourceDocumentViewer({
   fileId,
   href = "",
   references,
+  serverKnown,
   onClose,
   onActiveFile,
   onOpenDocument,
@@ -176,22 +181,33 @@ export function SourceDocumentViewer({
   fileId: string;
   href?: string;
   references: readonly DocumentReference[];
+  serverKnown: boolean;
   onClose: () => void;
   onActiveFile?: (fileId: string) => void;
   onOpenDocument?: (fileId: string, href?: string) => void;
 }) {
   const pages = useMemo(() => viewerPages(references), [references]);
   const pagesRef = useRef(pages);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const authServerRef = useRef<string | null>(null);
   const oauthOriginRef = useRef<string | null>(null);
+  const indexRef = useRef(0);
   pagesRef.current = pages;
-  const [index, setIndex] = useState(() => viewerStartIndex(pages, fileId, href));
+  const [selectedChunkId, setSelectedChunkId] = useState<string | null>(() => startingChunkId(pages, fileId, href));
   const [zoom, setZoom] = useState(1);
   const [loadingChunk, setLoadingChunk] = useState<string | null>(null);
   const [holdMissing, setHoldMissing] = useState(false);
   const [authServer, setAuthServer] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   authServerRef.current = authServer;
+  const index = useMemo(() => {
+    if (selectedChunkId) {
+      const found = pages.findIndex((page) => page.chunkId === selectedChunkId);
+      if (found >= 0) return found;
+    }
+    return viewerStartIndex(pages, fileId, href);
+  }, [pages, selectedChunkId, fileId, href]);
+  indexRef.current = index;
   const current = pages[index] ?? pages[0];
   const title = current?.title ?? "Document";
   const markdown = current?.text ?? "";
@@ -202,7 +218,6 @@ export function SourceDocumentViewer({
   const image = storedImage == null ? null : storedImage;
   const loading = loadingChunk != null && loadingChunk === current?.chunkId;
   const showMissing = noPageImage || holdMissing;
-  const serverKnown = hasRecordedDocumentServer();
   const canShowDocument = Boolean(current?.pipeline && current.chunkId && storedImage === undefined && !holdMissing && !authServer && serverKnown);
   const needsAuth = Boolean(authServer) && storedImage == null && serverKnown;
   const missingServer = Boolean(current?.pipeline && current.chunkId && !serverKnown);
@@ -212,13 +227,17 @@ export function SourceDocumentViewer({
     const chunkId = page.chunkId;
     setLoadingChunk(chunkId);
     loadPageImages(page.pipeline, chunkId, [], callMcpAppTool).then(() => {
-      setAuthServer(null);
+      if (pagesRef.current[indexRef.current]?.chunkId === chunkId) setAuthServer(null);
     }).catch((error: unknown) => {
       setAuthServer(error instanceof McpAuthorizationRequired ? error.mcpName : null);
     }).finally(() => {
       setHoldMissing(false);
       setLoadingChunk((currentId) => currentId === chunkId ? null : currentId);
     });
+  }
+
+  function showPage(next: number): void {
+    setSelectedChunkId(pages[next]?.chunkId ?? null);
   }
 
   function showInDocument(): void {
@@ -248,9 +267,35 @@ export function SourceDocumentViewer({
   }
 
   useEffect(() => {
-    setIndex(viewerStartIndex(pagesRef.current, fileId, href));
+    setSelectedChunkId(startingChunkId(pagesRef.current, fileId, href));
     setAuthServer(null);
   }, [fileId, href]);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    dialog?.focus();
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !dialog) return;
+      const items = [...dialog.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea")]
+        .filter((item) => !item.hasAttribute("disabled"));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    dialog?.addEventListener("keydown", onTab);
+    return () => {
+      dialog?.removeEventListener("keydown", onTab);
+      previouslyFocused?.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const finishSignIn = (server: string) => {
@@ -283,8 +328,12 @@ export function SourceDocumentViewer({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
-      if (event.key === "ArrowRight") setIndex((value) => Math.min(value + 1, Math.max(pagesRef.current.length - 1, 0)));
-      if (event.key === "ArrowLeft") setIndex((value) => Math.max(value - 1, 0));
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        const next = event.key === "ArrowRight"
+          ? Math.min(indexRef.current + 1, Math.max(pagesRef.current.length - 1, 0))
+          : Math.max(indexRef.current - 1, 0);
+        setSelectedChunkId(pagesRef.current[next]?.chunkId ?? null);
+      }
       if (event.key === "+" || event.key === "=") setZoom((value) => Math.min(value + 0.25, 3));
       if (event.key === "-") setZoom((value) => Math.max(value - 0.25, 0.5));
     };
@@ -302,7 +351,7 @@ export function SourceDocumentViewer({
   const pageLabel = pageCaption(current?.page ?? null, index, pages.length);
 
   return createPortal(
-    <div className="fixed inset-0 z-[500] flex flex-col bg-background/95 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={dialogRef} tabIndex={-1} className="fixed inset-0 z-[500] flex flex-col bg-background/95 backdrop-blur-sm outline-none" role="dialog" aria-modal="true" aria-label={title}>
       <ViewerToolbar
         title={title}
         pageLabel={pageLabel}
@@ -310,8 +359,8 @@ export function SourceDocumentViewer({
         onZoomIn={() => setZoom((value) => Math.min(value + 0.25, 3))}
         onZoomOut={() => setZoom((value) => Math.max(value - 0.25, 0.5))}
         onReset={() => setZoom(1)}
-        onPrev={() => setIndex((value) => Math.max(value - 1, 0))}
-        onNext={() => setIndex((value) => Math.min(value + 1, Math.max(pages.length - 1, 0)))}
+        onPrev={() => showPage(Math.max(index - 1, 0))}
+        onNext={() => showPage(Math.min(index + 1, Math.max(pages.length - 1, 0)))}
         canPrev={index > 0}
         canNext={index < pages.length - 1}
         showNav={pages.length > 1}

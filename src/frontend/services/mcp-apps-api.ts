@@ -5,7 +5,7 @@
  * OAuth tokens stay server-side. Safe for multi-pod: each call is request-scoped.
  */
 
-import { authenticatedFetch, parseRetryAfterSeconds } from './authenticated-fetch';
+import { authenticatedFetch, notifySessionExpired, parseRetryAfterSeconds } from './authenticated-fetch';
 import { buildAgentApiUrl } from '../lib/app-paths';
 
 /** The document server asked the user to sign in. The picture was not requested. */
@@ -119,6 +119,7 @@ async function postMcpAppsJson<T>(
       if (response.status === 401) {
         const required = authorizationRequired(text);
         if (required) throw required;
+        notifySessionExpired();
       }
       throw new Error(text || `${operation} failed (${response.status})`);
     }

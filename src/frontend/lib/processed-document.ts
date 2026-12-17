@@ -57,11 +57,6 @@ export function serversFromMessages(messages: readonly unknown[]): string[] {
   return servers;
 }
 
-/** True when a chunk search recorded the server that produced these citations. */
-export function hasRecordedDocumentServer(): boolean {
-  return chatServers.length > 0;
-}
-
 /** Remember those servers so a page picture is requested from one of them only. */
 export function rememberChatServers(servers: readonly string[]): void {
   if (sameList(chatServers, servers)) return;
@@ -153,6 +148,7 @@ async function readImages(pipeline: string, chunkId: string, callTool: McpToolCa
     chunk_id: chunkId,
     mode: "highlight",
   });
+  if (result.isError) throw new Error("Citation image failed");
   return citationImagesFromContent(result.content);
 }
 

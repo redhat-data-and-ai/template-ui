@@ -135,6 +135,14 @@ export function fileIdFromCitationHref(href: string): string | null {
 export function isInAppHref(href: string, origin = ""): boolean {
   const trimmed = href.trim();
   if (!trimmed || trimmed.startsWith("#")) return true;
+  if (trimmed.startsWith("//")) {
+    if (!origin) return false;
+    try {
+      return new URL(trimmed, origin).origin === origin;
+    } catch {
+      return false;
+    }
+  }
   if (!HAS_SCHEME.test(trimmed)) return true;
   if (!origin) return false;
   try {

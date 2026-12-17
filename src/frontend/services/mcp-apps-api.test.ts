@@ -9,6 +9,7 @@ vi.mock('../lib/app-paths', () => ({
   buildAgentApiUrl: (path: string) => `/api/proxy/agent${path}`,
 }));
 
+import * as authenticatedFetchModule from './authenticated-fetch';
 import { authenticatedFetch } from './authenticated-fetch';
 import {
   callMcpAppTool,
@@ -260,10 +261,13 @@ describe('mcp-apps-api', () => {
       }), { status: 401, headers: { 'Content-Type': 'application/json' } }),
     );
 
+    const notify = vi.spyOn(authenticatedFetchModule, 'notifySessionExpired').mockImplementation(() => undefined);
     const error = await listMcpAppTools('unstructured-mcp').catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(McpAuthorizationRequired);
     expect((error as McpAuthorizationRequired).mcpName).toBe('unstructured-mcp');
+    expect(notify).not.toHaveBeenCalled();
+    notify.mockRestore();
   });
 
   it('leaves an app-session 401 as a normal failure', async () => {
@@ -271,10 +275,13 @@ describe('mcp-apps-api', () => {
       new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401 }),
     );
 
+    const notify = vi.spyOn(authenticatedFetchModule, 'notifySessionExpired').mockImplementation(() => undefined);
     const error = await callMcpAppTool('unstructured-mcp', 'get_citation_image', {}).catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(McpAuthorizationRequired);
+    expect(notify).toHaveBeenCalledOnce();
+    notify.mockRestore();
   });
 
   it('callMcpAppTool posts tool name and arguments', async () => {

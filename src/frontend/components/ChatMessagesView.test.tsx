@@ -102,6 +102,8 @@ describe('ChatMessagesView — citations for one question', () => {
     );
     const rail = screen.getByRole('complementary', { name: 'References' });
     expect(within(rail).getByText('Second document')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide references' }));
+    expect(screen.queryByRole('complementary', { name: 'References' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Citations' })[0]);
     const older = screen.getByRole('complementary', { name: 'References' });
     expect(within(older).getByText('First document')).toBeInTheDocument();

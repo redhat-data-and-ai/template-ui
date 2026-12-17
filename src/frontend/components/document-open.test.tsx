@@ -295,7 +295,7 @@ describe("document open", () => {
         }])}\n`,
       }],
     } as Message;
-    render(
+    const view = render(
       <DocumentChrome messages={[message]}>
         <div />
       </DocumentChrome>,
@@ -304,6 +304,83 @@ describe("document open", () => {
     expect(await screen.findByText("Couldn't find the document server for this citation.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Show in document" })).toBeNull();
     expect(listMcpAppTools).not.toHaveBeenCalled();
+    view.rerender(
+      <DocumentChrome messages={[{
+        ...message,
+        tool_calls: [{ ...message.tool_calls[0], mcp_server: "docs" }],
+      } as Message]}>
+        <div />
+      </DocumentChrome>,
+    );
+    expect(await screen.findByRole("button", { name: "Show in document" })).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't find the document server for this citation.")).toBeNull();
+  });
+
+  it("opens a citation from the question that contains it", async () => {
+    const older = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const newer = "17dPGPaiFp-eBYOZVtosqtDa03opeliamHhafZVrRVxU";
+    const olderChunk = `pipelines/productstrategycy26/stages/crawl/${older}.pdf#1`;
+    const newerChunk = `pipelines/productstrategycy26/stages/crawl/${newer}.pdf#1`;
+    const answer = (id: string, fileId: string, chunkId: string, text: string, label: string) => ({
+      type: "ai",
+      id,
+      content: `See [${label}](${chunkId}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: fileId,
+          chunk_id: chunkId,
+          chunk_text: text,
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    }) as Message;
+    const user = userEvent.setup();
+    const olderAnswer = answer("a1", older, olderChunk, "Older passage", "Older doc");
+    const newerAnswer = answer("a2", newer, newerChunk, "Newer passage", "Newer doc");
+    render(
+      <DocumentChrome messages={[
+        { type: "human", id: "q1", content: "First question" } as Message,
+        olderAnswer,
+        { type: "human", id: "q2", content: "Second question" } as Message,
+        newerAnswer,
+      ]}>
+        <AIMessageRenderer message={olderAnswer} />
+        <AIMessageRenderer message={newerAnswer} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Older doc" }));
+    const dialog = await screen.findByRole("dialog", { name: "Older doc" });
+    expect(dialog).toHaveFocus();
+    expect(screen.getByText("Older passage")).toBeInTheDocument();
+    expect(screen.queryByText("Newer passage")).toBeNull();
+  });
+
+  it("leaves a document link outside the viewer when it was not retrieved", () => {
+    const message = {
+      type: "ai",
+      id: "m-external",
+      content: "See [Notes](https://docs.google.com/document/d/not-retrieved).",
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: "doc-1",
+          chunk_id: "pipelines/doc.pdf#1",
+          chunk_text: "page text",
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    } as Message;
+    render(
+      <DocumentChrome messages={[message]}>
+        <AIMessageRenderer message={message} />
+      </DocumentChrome>,
+    );
+    const link = screen.getByRole("link", { name: /Notes/ });
+    expect(link).toHaveAttribute("href", "https://docs.google.com/document/d/not-retrieved");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("opens a pipeline citation and moves to the next referenced page", async () => {
