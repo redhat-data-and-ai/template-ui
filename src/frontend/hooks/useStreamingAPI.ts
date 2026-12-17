@@ -33,7 +33,6 @@ import { selectAlwaysAllowedTools } from '@/redux/slices/userSettings';
 import { isSubAgentToolCall, extractSubAgentName } from '@/types/deep-agent';
 import type { HITLInterruptValue, InterruptInfo } from '@/types/deep-agent';
 import { mergeMessageWithMcpModelContext } from '@/types/mcp-apps';
-
 type TokenPart = 'thinking' | 'text';
 
 function dispatchStreamToken(
@@ -628,6 +627,7 @@ export function useStreamingAPI(threadId: string) {
                     status: (m as Record<string, unknown>).status as string | undefined,
                     mcpApp: (m as { mcpApp?: Record<string, unknown> }).mcpApp,
                     artifact: (m as { artifact?: unknown }).artifact,
+                    mcp_server: (m as { mcp_server?: string }).mcp_server,
                   }),
                 );
                 dispatch(
@@ -1183,6 +1183,7 @@ export function useStreamingAPI(threadId: string) {
                   status: (m as Record<string, unknown>).status as string | undefined,
                   mcpApp: (m as { mcpApp?: Record<string, unknown> }).mcpApp,
                   artifact: (m as { artifact?: unknown }).artifact,
+                  mcp_server: (m as { mcp_server?: string }).mcp_server,
                 }),
               );
               dispatch(updateStreamingState({ chatId: threadId, state: { activeSubAgent: null } }));

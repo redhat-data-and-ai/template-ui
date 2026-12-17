@@ -127,6 +127,11 @@ function combineToolCallandResult(messages: Message[]) {
                 if (toolMsg.artifact !== undefined) {
                   merged.artifact = toolMsg.artifact;
                 }
+                const recordedServer = (toolMsg as { additional_kwargs?: { mcp_server?: unknown }; mcp_server?: unknown }).additional_kwargs?.mcp_server
+                  ?? (toolMsg as { mcp_server?: unknown }).mcp_server;
+                if (typeof recordedServer === 'string' && recordedServer.length > 0) {
+                  merged.mcp_server = recordedServer;
+                }
                 if (mcpApp) {
                   merged.mcpApp = withMcpAppArguments(
                     mcpApp,

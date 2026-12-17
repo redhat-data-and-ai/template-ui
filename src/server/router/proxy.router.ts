@@ -113,6 +113,10 @@ function buildToolMessageContent(msg: Record<string, any>): Record<string, unkno
   if (typeof msg.status === 'string') {
     content.status = msg.status;
   }
+  const mcpServer = msg.additional_kwargs?.mcp_server ?? msg.mcp_server;
+  if (typeof mcpServer === 'string' && mcpServer.length > 0) {
+    content.mcp_server = mcpServer;
+  }
   if (msg.artifact != null) {
     content.artifact = msg.artifact;
   }
@@ -825,7 +829,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
     request: any,
     reply: FastifyReply,
     agentPath: string,
-    options?: { method?: string; body?: unknown },
+    options?: { method?: string; body?: unknown; timeoutMs?: number },
   ) {
     const cfg = getSettings();
     const traceId = (request.headers['x-trace-id'] as string) || randomUUID();
@@ -860,7 +864,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
       const fetchOptions: RequestInit = {
         method,
         headers,
-        signal: AbortSignal.timeout(cfg.agent.timeout_ms),
+        signal: AbortSignal.timeout(options?.timeoutMs ?? cfg.agent.timeout_ms),
       };
       if (method !== 'GET' && method !== 'HEAD') {
         const body = options?.body !== undefined ? options.body : request.body;
@@ -944,6 +948,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
       return forwardJsonToAgent(request, reply, `mcp/${mcpName}/tools/list`, {
         method: 'POST',
         body: cursor !== undefined ? { cursor } : {},
+        timeoutMs: 60_000,
       });
     },
   );
@@ -966,6 +971,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
     return forwardJsonToAgent(request, reply, `mcp/${mcpName}/tools/call`, {
       method: 'POST',
       body: { name: toolName, arguments: args ?? {} },
+      timeoutMs: 60_000,
     });
   });
 

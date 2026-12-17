@@ -19,7 +19,13 @@ import chatsReducer, {
 import { assignThreadToProjectThunk, deleteProjectThunk, unassignAllThreadsThunk } from './projects';
 
 /** Minimal fixture shape that matches the runtime duck-type expected by chats slice reducers. */
-type TestToolCall = { id: string; name: string; args: Record<string, unknown>; content?: string };
+type TestToolCall = {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  content?: string;
+  mcp_server?: string;
+};
 type TestMessage = {
   type: 'ai' | 'human';
   content: string;
@@ -191,6 +197,25 @@ describe('chats slice — mergeToolResult', () => {
 
     const toolCall = (s.chats[0].messages[0] as TestMessage).tool_calls![0];
     expect(toolCall.content).toBe('result data');
+  });
+
+  it('keeps the MCP server that produced the tool result', () => {
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    const msg: TestMessage = {
+      type: 'ai',
+      content: '',
+      tool_calls: [{ id: 'tc-1', name: 'get_chunks_for_embeddings', args: {} }],
+      id: 'm1',
+    };
+    s = chatsReducer(s, appendMessageToChat({ chatId: 'c1', message: asMsg(msg) }));
+    s = chatsReducer(s, mergeToolResult({
+      chatId: 'c1',
+      toolCallId: 'tc-1',
+      content: 'chunks',
+      mcp_server: 'unstructured-mcp',
+    }));
+
+    expect((s.chats[0].messages[0] as TestMessage).tool_calls![0].mcp_server).toBe('unstructured-mcp');
   });
 
   it('is a no-op when the tool_call_id is not found', () => {
