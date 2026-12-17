@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { createTestStore } from '../../test-utils/createTestStore';
 import { addChat } from '../../redux/slices/chats';
 import { setProjects } from '../../redux/slices/projects';
+import { setTheme } from '../../redux/slices/userSettings';
 import { AppLayout } from './AppLayout';
 import { HomePage } from '../../pages/HomePage';
 import { chatStorage } from '../../services/chatStorage';
@@ -144,6 +145,32 @@ function renderLayout(store: ReturnType<typeof createTestStore>) {
     </Provider>,
   );
 }
+
+describe('AppLayout — masthead toolbar', () => {
+  beforeEach(() => {
+    mocks.getProjects.mockReset();
+    mocks.getThreadsByProject.mockReset();
+    mocks.getProjects.mockResolvedValue([]);
+    mocks.getThreadsByProject.mockResolvedValue([]);
+    vi.mocked(getAllThreadsByUserId).mockResolvedValue([]);
+  });
+
+  it('shows the theme toggle right after the debug toggle', async () => {
+    const store = createTestStore();
+    store.dispatch(setTheme('dark'));
+    renderLayout(store);
+
+    const debugButton = screen.getByRole('button', { name: 'Enable debug mode' });
+    const themeButton = screen.getByRole('button', { name: 'Switch to light mode' });
+    expect(debugButton.compareDocumentPosition(themeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.setup().click(themeButton);
+    expect(store.getState().userSettings.theme).toBe('light');
+    await waitFor(() => {
+      expect(store.getState().chats.threadsListHydrated).toBe(true);
+    });
+  });
+});
 
 describe('AppLayout — project delete and chat count', () => {
   beforeEach(() => {

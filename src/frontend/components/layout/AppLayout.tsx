@@ -24,6 +24,7 @@ import { KeyboardShortcutsDialog } from '../KeyboardShortcutsDialog';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { SessionExpiredModal } from '../SessionExpiredModal';
 import { DebugToggle } from '../DebugToggle';
+import { ThemeToggle } from './ThemeToggle';
 import { useAppSelector, useAppDispatch } from '../../redux/hooks';
 import {
   selectAllChats,
@@ -508,6 +509,9 @@ export function AppLayout({ children }: AppLayoutProps) {
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
                 <DebugToggle />
+              </ToolbarItem>
+              <ToolbarItem>
+                <ThemeToggle />
               </ToolbarItem>
             </ToolbarGroup>
           </ToolbarContent>

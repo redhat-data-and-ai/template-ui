@@ -1,5 +1,5 @@
-import { Switch } from '@patternfly/react-core';
-import { MoonIcon, SunIcon } from '@patternfly/react-icons';
+import { Button } from '@patternfly/react-core';
+import { Moon, Sun } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '../../redux/hooks';
 import { selectTheme, toggleTheme } from '../../redux/slices/userSettings';
 
@@ -7,20 +7,19 @@ export function ThemeToggle() {
   const dispatch = useAppDispatch();
   const theme = useAppSelector(selectTheme);
   const isDark = theme === 'dark';
+  const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+  const Icon = isDark ? Sun : Moon;
 
   return (
-    <div className="flex items-center gap-2">
-      <SunIcon className={isDark ? 'text-muted-foreground' : 'text-yellow-500'} />
-      <Switch
-        id="theme-toggle"
-        aria-label="Toggle dark mode"
-        isChecked={isDark}
-        onChange={(_event, _checked) => {
-          dispatch(toggleTheme());
-        }}
-        isReversed
-      />
-      <MoonIcon className={isDark ? 'text-blue-400' : 'text-muted-foreground'} />
-    </div>
+    <Button
+      variant="plain"
+      size="sm"
+      className="!p-1.5 text-muted-foreground"
+      onClick={() => dispatch(toggleTheme())}
+      aria-label={label}
+      title={label}
+    >
+      <Icon className="w-4 h-4" aria-hidden="true" />
+    </Button>
   );
 }
