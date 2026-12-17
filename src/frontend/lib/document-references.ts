@@ -22,7 +22,60 @@ const MAX_PASSAGE_CHARS = 12000;
 const MAX_TITLE_CHARS = 90;
 
 const DOCUMENT_URL = /https:\/\/(?:docs|drive)\.google\.com\/(?:document|spreadsheets|presentation|file)(?:\/u\/\d+)?\/d\/([A-Za-z0-9_-]+)/;
-const MARKDOWN_LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+function hasWhitespace(value: string): boolean {
+  for (const char of value) {
+    if (char === " " || char === "\t" || char === "\n" || char === "\r") return true;
+  }
+  return false;
+}
+
+/** `[label](href)` pairs. The address cannot contain a space. */
+function markdownLinks(text: string): Array<{ label: string; href: string }> {
+  const links: Array<{ label: string; href: string }> = [];
+  let index = 0;
+  while (index < text.length) {
+    const open = text.indexOf("[", index);
+    if (open < 0) break;
+    const closeLabel = text.indexOf("]", open + 1);
+    const label = closeLabel > open ? text.slice(open + 1, closeLabel) : "";
+    const closeHref = closeLabel >= 0 && text[closeLabel + 1] === "(" ? text.indexOf(")", closeLabel + 2) : -1;
+    const href = closeHref > closeLabel ? text.slice(closeLabel + 2, closeHref) : "";
+    if (label.length === 0 || href.length === 0 || hasWhitespace(href)) {
+      index = open + 1;
+      continue;
+    }
+    links.push({ label, href });
+    index = closeHref + 1;
+  }
+  return links;
+}
+
+/** Replace `[label](href)` with the label, including an address that contains spaces. */
+function stripLinkLabels(line: string): string {
+  let result = "";
+  let index = 0;
+  while (index < line.length) {
+    const open = line.indexOf("[", index);
+    if (open < 0) {
+      result += line.slice(index);
+      break;
+    }
+    result += line.slice(index, open);
+    const closeLabel = line.indexOf("]", open + 1);
+    const label = closeLabel > open ? line.slice(open + 1, closeLabel) : "";
+    const closeHref = closeLabel >= 0 && line[closeLabel + 1] === "(" ? line.indexOf(")", closeLabel + 2) : -1;
+    const href = closeHref > closeLabel ? line.slice(closeLabel + 2, closeHref) : "";
+    if (label.length === 0 || href.length === 0) {
+      result += "[";
+      index = open + 1;
+      continue;
+    }
+    result += label;
+    index = closeHref + 1;
+  }
+  return result;
+}
 const SPLIT_CITATION = /\[([^[\]]+?)\][ \t\r\n]+\((pipelines\/[^\s)]+?\.pdf(?:#\d+)?|https:\/\/(?:docs|drive)\.google\.com\/[^\s)]+)\)/g;
 
 /** A model often wraps a long citation so the title and path are not one link. */
@@ -177,10 +230,7 @@ function parsedValue(text: string): unknown {
 
 function titleFromText(text: string): string {
   const line = text.split("\n").map((part) => part.trim()).find(Boolean) ?? "Document";
-  const plain = line
-    .replace(/^#+\s*/, "")
-    .replace(/\*\*/g, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  const plain = stripLinkLabels(line.replace(/^#+\s*/, "").replace(/\*\*/g, ""));
   if (plain.length <= MAX_TITLE_CHARS) return plain;
   return `${plain.slice(0, MAX_TITLE_CHARS - 3)}...`;
 }
@@ -234,9 +284,9 @@ function answerText(messages: readonly unknown[]): string {
 
 function titlesFromAnswer(text: string): Map<string, string> {
   const titles = new Map<string, string>();
-  for (const match of joinSplitCitationLinks(text).matchAll(MARKDOWN_LINK)) {
-    const fileId = fileIdFromCitationHref(match[2] ?? "");
-    const title = match[1]?.trim();
+  for (const match of markdownLinks(joinSplitCitationLinks(text))) {
+    const fileId = fileIdFromCitationHref(match.href);
+    const title = match.label.trim();
     if (fileId && title && !titles.has(fileId)) titles.set(fileId, title);
   }
   return titles;
@@ -289,9 +339,9 @@ function addCitedPassage(reference: DocumentReference, target: CitationTarget): 
 }
 
 function rememberAnswerCitations(text: string, byFile: Map<string, DocumentReference>): void {
-  for (const match of joinSplitCitationLinks(text).matchAll(MARKDOWN_LINK)) {
-    const label = match[1]?.trim() ?? "";
-    const target = citationTarget(match[2] ?? "", label);
+  for (const match of markdownLinks(joinSplitCitationLinks(text))) {
+    const label = match.label.trim();
+    const target = citationTarget(match.href, label);
     if (!target) continue;
     const existing = byFile.get(target.fileId);
     if (!existing) {

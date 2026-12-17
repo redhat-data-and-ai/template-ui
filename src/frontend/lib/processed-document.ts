@@ -169,7 +169,7 @@ export function loadPageImages(
   const stored = storedImages.get(key);
   if (stored) return Promise.resolve(stored);
   const current = inflightImages.get(key);
-  if (current) return current;
+  if (current !== undefined) return current;
   const pending = readImages(pipeline, chunkId, callTool).then((images) => {
     storedImages.set(key, images);
     return images;
