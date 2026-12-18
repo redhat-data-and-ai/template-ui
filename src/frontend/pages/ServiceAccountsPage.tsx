@@ -104,7 +104,7 @@ export function ServiceAccountsPage() {
         {error && !removal && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {form && (
           <div className="rounded-xl border border-border bg-card">
-            <ServiceAccountForm account={form.account} onCancel={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />
+            <ServiceAccountForm account={form.account} disclaimer={window.APP_DATA?.serviceAccountDisclaimer?.trim() ?? ''} onCancel={() => setForm(null)} onSaved={() => { setForm(null); void refresh(); }} />
           </div>
         )}
         {removal && (
