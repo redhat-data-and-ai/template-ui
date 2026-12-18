@@ -116,12 +116,13 @@ export function DocumentChrome({
       ? turns.find((turn) => turn.references.some((reference) => reference.passages.some((passage) => passage.chunkId === chunkId)))
       : undefined;
     const byFile = turns.find((turn) => turn.references.some((reference) => reference.fileId === fileId));
-    const turn = exact ?? byFile;
+    const inOpenTurn = turns.find((turn) => turn.id === openId && turn.references.some((reference) => reference.fileId === fileId));
+    const turn = exact ?? inOpenTurn ?? byFile;
     if (turn) setOpenId(turn.id);
     setRailExpanded(true);
     setOpenDoc({ fileId, href });
     setActiveFileId(fileId);
-  }, [turns]);
+  }, [turns, openId]);
   const selectTurn = useCallback((turnId: string) => {
     setOpenId(turnId);
     setRailExpanded(true);

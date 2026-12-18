@@ -799,7 +799,7 @@ interface AIMessageRendererProps {
 export function AIMessageRenderer({
   message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
-  const openDocument = useContext(DocumentOpenContext)?.openDocument;
+  const documents = useContext(DocumentOpenContext);
   const keepDocumentInPage = useCallback((event: React.MouseEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -807,12 +807,13 @@ export function AIMessageRenderer({
     if (!(anchor instanceof HTMLAnchorElement)) return;
     const href = anchor.getAttribute("href") ?? "";
     const fileId = fileIdFromCitationHref(href);
+    if (fileIdFromDocumentUrl(href) && fileId && !documents?.hasReference(fileId)) return;
     const staysInChat = fileId !== null || isInAppHref(href, globalThis.location?.origin ?? "");
     if (!staysInChat) return;
     event.preventDefault();
     event.stopPropagation();
-    if (fileId) openDocument?.(fileId, href);
-  }, [openDocument]);
+    if (fileId) documents?.openDocument(fileId, href);
+  }, [documents]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
   const messageKey = JSON.stringify(message);

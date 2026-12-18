@@ -357,6 +357,72 @@ describe("document open", () => {
     expect(screen.queryByText("Newer passage")).toBeNull();
   });
 
+  it("keeps a references card on the question already open", async () => {
+    const fileId = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const olderChunk = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#1`;
+    const newerChunk = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#2`;
+    const answer = (id: string, chunkId: string, text: string, label: string) => ({
+      type: "ai",
+      id,
+      content: `See [${label}](${chunkId}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: fileId,
+          chunk_id: chunkId,
+          chunk_text: text,
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    }) as Message;
+    const user = userEvent.setup();
+    render(
+      <DocumentChrome messages={[
+        { type: "human", id: "q1", content: "First question" } as Message,
+        answer("a1", olderChunk, "Older passage", "Older doc"),
+        { type: "human", id: "q2", content: "Second question" } as Message,
+        answer("a2", newerChunk, "Newer passage", "Newer doc"),
+      ]}>
+        <div />
+      </DocumentChrome>,
+    );
+    const rail = screen.getByRole("complementary", { name: "References" });
+    expect(within(rail).getByText("Second question")).toBeInTheDocument();
+    await user.click(within(rail).getByRole("button", { name: /Newer doc/ }));
+    expect(await screen.findByRole("dialog", { name: "Newer doc" })).toBeInTheDocument();
+    expect(screen.getByText("Newer passage")).toBeInTheDocument();
+    expect(within(screen.getByRole("complementary", { name: "References" })).getByText("Second question")).toBeInTheDocument();
+  });
+
+  it("stays on a page that has no chunk id", async () => {
+    const fileId = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const first = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#1`;
+    const user = userEvent.setup();
+    const message = {
+      type: "ai",
+      id: "m-no-chunk",
+      content: `See [Cited doc](${first}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 2 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([
+          { file_id: fileId, chunk_id: first, chunk_text: "Page with id", regions: [{ pageNo: 1 }] },
+          { file_id: fileId, chunk_text: "Page without id", regions: [{ pageNo: 2 }] },
+        ])}\n`,
+      }],
+    } as Message;
+    render(
+      <DocumentChrome messages={[message]}>
+        <AIMessageRenderer message={message} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Cited doc" }));
+    expect(await screen.findByText("Page with id")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Page without id")).toBeInTheDocument();
+  });
+
   it("leaves a document link outside the viewer when it was not retrieved", () => {
     const message = {
       type: "ai",
@@ -380,6 +446,9 @@ describe("document open", () => {
     );
     const link = screen.getByRole("link", { name: /Notes/ });
     expect(link).toHaveAttribute("href", "https://docs.google.com/document/d/not-retrieved");
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(false);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

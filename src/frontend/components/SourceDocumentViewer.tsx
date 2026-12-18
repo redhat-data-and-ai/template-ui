@@ -194,6 +194,7 @@ export function SourceDocumentViewer({
   const indexRef = useRef(0);
   pagesRef.current = pages;
   const [selectedChunkId, setSelectedChunkId] = useState<string | null>(() => startingChunkId(pages, fileId, href));
+  const [selectedIndex, setSelectedIndex] = useState(() => viewerStartIndex(pages, fileId, href));
   const [zoom, setZoom] = useState(1);
   const [loadingChunk, setLoadingChunk] = useState<string | null>(null);
   const [holdMissing, setHoldMissing] = useState(false);
@@ -205,8 +206,9 @@ export function SourceDocumentViewer({
       const found = pages.findIndex((page) => page.chunkId === selectedChunkId);
       if (found >= 0) return found;
     }
-    return viewerStartIndex(pages, fileId, href);
-  }, [pages, selectedChunkId, fileId, href]);
+    if (pages.length === 0) return 0;
+    return Math.min(selectedIndex, pages.length - 1);
+  }, [pages, selectedChunkId, selectedIndex]);
   indexRef.current = index;
   const current = pages[index] ?? pages[0];
   const title = current?.title ?? "Document";
@@ -237,7 +239,9 @@ export function SourceDocumentViewer({
   }
 
   function showPage(next: number): void {
-    setSelectedChunkId(pages[next]?.chunkId ?? null);
+    const bounded = Math.max(0, Math.min(next, Math.max(pages.length - 1, 0)));
+    setSelectedIndex(bounded);
+    setSelectedChunkId(pages[bounded]?.chunkId ?? "");
   }
 
   function showInDocument(): void {
@@ -267,7 +271,9 @@ export function SourceDocumentViewer({
   }
 
   useEffect(() => {
-    setSelectedChunkId(startingChunkId(pagesRef.current, fileId, href));
+    const start = viewerStartIndex(pagesRef.current, fileId, href);
+    setSelectedIndex(start);
+    setSelectedChunkId(pagesRef.current[start]?.chunkId ?? "");
     setAuthServer(null);
   }, [fileId, href]);
 
@@ -332,7 +338,8 @@ export function SourceDocumentViewer({
         const next = event.key === "ArrowRight"
           ? Math.min(indexRef.current + 1, Math.max(pagesRef.current.length - 1, 0))
           : Math.max(indexRef.current - 1, 0);
-        setSelectedChunkId(pagesRef.current[next]?.chunkId ?? null);
+        setSelectedIndex(next);
+        setSelectedChunkId(pagesRef.current[next]?.chunkId ?? "");
       }
       if (event.key === "+" || event.key === "=") setZoom((value) => Math.min(value + 0.25, 3));
       if (event.key === "-") setZoom((value) => Math.max(value - 0.25, 0.5));
