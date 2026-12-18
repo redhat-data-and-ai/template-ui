@@ -37,7 +37,7 @@ describe('workflow service accounts', () => {
     await user.click(await screen.findByRole('button', { name: 'Create your first schedule' }));
     await user.type(screen.getByLabelText(/Schedule Name/), 'report');
     await user.type(screen.getByLabelText(/Prompt/), 'Write a report');
-    await user.type(screen.getByLabelText(/Cron Schedule/), '0 9 * * *');
+    // Schedule builder defaults to 'daily' at 09:00, generating a valid cron automatically
     await user.click(await screen.findByRole('button', { name: 'Create new' }));
     expect(screen.getByRole('dialog', { name: 'Create service account' })).toHaveAttribute('open');
     expect(screen.queryByLabelText(/^Account name$/)).not.toBeInTheDocument();
