@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
 import { ChevronLeft, ChevronRight, FileText, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { markdownSanitizeSchema } from "../lib/markdown-sanitize";
-import { fileIdFromCitationHref, isInAppHref, viewerPages, viewerStartIndex, type DocumentReference } from "../lib/document-references";
+import { fileIdFromCitationHref, fileIdFromDocumentUrl, isInAppHref, viewerPages, viewerStartIndex, type DocumentReference } from "../lib/document-references";
 import { forgetPageImage, loadPageImages, peekPageImage } from "../lib/processed-document";
+import { DocumentOpenContext } from "./document-open-context";
 import { callMcpAppTool, McpAuthorizationRequired } from "../services/mcp-apps-api";
 import { openMcpOAuthPopup, startMcpOAuthConnect, verifyMcpOAuthConnected } from "../services/mcp-oauth-api";
 import type { CitationImage } from "../../server/citation-images";
@@ -118,6 +119,31 @@ function DocumentPaper({
   return <p className="mt-20 text-sm text-muted-foreground">This document was not in the retrieved passages.</p>;
 }
 
+function PassageLink({
+  href,
+  children,
+  onOpenDocument,
+}: {
+  href?: string;
+  children?: ReactNode;
+  onOpenDocument?: (fileId: string, href?: string) => void;
+}) {
+  const documents = useContext(DocumentOpenContext);
+  const link = typeof href === "string" ? href : "";
+  const fileId = fileIdFromCitationHref(link);
+  const linkedDocument = fileIdFromDocumentUrl(link);
+  const opens = Boolean(fileId) && !(linkedDocument && !documents?.hasReference(fileId));
+  if (fileId && opens && onOpenDocument) {
+    return (
+      <button type="button" className="citation-link" onClick={() => onOpenDocument(fileId, link)}>
+        {children}
+      </button>
+    );
+  }
+  if (isInAppHref(link, globalThis.location?.origin ?? "")) return <span>{children}</span>;
+  return <a href={link} target="_blank" rel="noopener noreferrer">{children}</a>;
+}
+
 function DocumentArticle({
   markdown,
   onOpenDocument,
@@ -135,21 +161,9 @@ function DocumentArticle({
           remarkPlugins={[remarkGfm]}
           rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]}
           components={{
-            a: ({ href, children }) => {
-              const link = typeof href === "string" ? href : "";
-              const fileId = fileIdFromCitationHref(link);
-              if (fileId && onOpenDocument) {
-                return (
-                  <button type="button" className="citation-link" onClick={() => onOpenDocument(fileId, link)}>
-                    {children}
-                  </button>
-                );
-              }
-              if (fileId || isInAppHref(link, globalThis.location?.origin ?? "")) {
-                return <span>{children}</span>;
-              }
-              return <a href={link} target="_blank" rel="noopener noreferrer">{children}</a>;
-            },
+            a: ({ href, children }) => (
+              <PassageLink href={typeof href === "string" ? href : undefined} onOpenDocument={onOpenDocument}>{children}</PassageLink>
+            ),
           }}
         >
           {markdown}
@@ -195,6 +209,11 @@ export function SourceDocumentViewer({
   pagesRef.current = pages;
   const [selectedChunkId, setSelectedChunkId] = useState<string | null>(() => startingChunkId(pages, fileId, href));
   const [selectedIndex, setSelectedIndex] = useState(() => viewerStartIndex(pages, fileId, href));
+  const [selectedPlace, setSelectedPlace] = useState<{ fileId: string; page: number | null } | null>(() => {
+    const start = viewerStartIndex(pages, fileId, href);
+    const page = pages[start];
+    return page ? { fileId: page.fileId, page: page.page } : null;
+  });
   const [zoom, setZoom] = useState(1);
   const [loadingChunk, setLoadingChunk] = useState<string | null>(null);
   const [holdMissing, setHoldMissing] = useState(false);
@@ -206,9 +225,13 @@ export function SourceDocumentViewer({
       const found = pages.findIndex((page) => page.chunkId === selectedChunkId);
       if (found >= 0) return found;
     }
+    if (selectedPlace) {
+      const found = pages.findIndex((page) => !page.chunkId && page.fileId === selectedPlace.fileId && page.page === selectedPlace.page);
+      if (found >= 0) return found;
+    }
     if (pages.length === 0) return 0;
     return Math.min(selectedIndex, pages.length - 1);
-  }, [pages, selectedChunkId, selectedIndex]);
+  }, [pages, selectedChunkId, selectedIndex, selectedPlace]);
   indexRef.current = index;
   const current = pages[index] ?? pages[0];
   const title = current?.title ?? "Document";
@@ -231,6 +254,7 @@ export function SourceDocumentViewer({
     loadPageImages(page.pipeline, chunkId, [], callMcpAppTool).then(() => {
       if (pagesRef.current[indexRef.current]?.chunkId === chunkId) setAuthServer(null);
     }).catch((error: unknown) => {
+      if (pagesRef.current[indexRef.current]?.chunkId !== chunkId) return;
       setAuthServer(error instanceof McpAuthorizationRequired ? error.mcpName : null);
     }).finally(() => {
       setHoldMissing(false);
@@ -242,6 +266,7 @@ export function SourceDocumentViewer({
     const bounded = Math.max(0, Math.min(next, Math.max(pages.length - 1, 0)));
     setSelectedIndex(bounded);
     setSelectedChunkId(pages[bounded]?.chunkId ?? "");
+    setSelectedPlace(pages[bounded] ? { fileId: pages[bounded].fileId, page: pages[bounded].page } : null);
   }
 
   function showInDocument(): void {
@@ -272,8 +297,10 @@ export function SourceDocumentViewer({
 
   useEffect(() => {
     const start = viewerStartIndex(pagesRef.current, fileId, href);
+    const page = pagesRef.current[start];
     setSelectedIndex(start);
-    setSelectedChunkId(pagesRef.current[start]?.chunkId ?? "");
+    setSelectedChunkId(page?.chunkId ?? "");
+    setSelectedPlace(page ? { fileId: page.fileId, page: page.page } : null);
     setAuthServer(null);
   }, [fileId, href]);
 
@@ -288,7 +315,7 @@ export function SourceDocumentViewer({
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (event.shiftKey && (document.activeElement === dialog || document.activeElement === first)) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -340,6 +367,7 @@ export function SourceDocumentViewer({
           : Math.max(indexRef.current - 1, 0);
         setSelectedIndex(next);
         setSelectedChunkId(pagesRef.current[next]?.chunkId ?? "");
+        setSelectedPlace(pagesRef.current[next] ? { fileId: pagesRef.current[next].fileId, page: pagesRef.current[next].page } : null);
       }
       if (event.key === "+" || event.key === "=") setZoom((value) => Math.min(value + 0.25, 3));
       if (event.key === "-") setZoom((value) => Math.max(value - 0.25, 0.5));

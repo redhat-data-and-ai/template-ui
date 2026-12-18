@@ -423,6 +423,180 @@ describe("document open", () => {
     expect(screen.getByText("Page without id")).toBeInTheDocument();
   });
 
+  it("keeps the missing-server message when another question has a server", async () => {
+    const older = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const newer = "17dPGPaiFp-eBYOZVtosqtDa03opeliamHhafZVrRVxU";
+    const olderChunk = `pipelines/productstrategycy26/stages/crawl/${older}.pdf#1`;
+    const newerChunk = `pipelines/productstrategycy26/stages/crawl/${newer}.pdf#1`;
+    const answer = (id: string, fileId: string, chunkId: string, text: string, label: string, server?: string) => ({
+      type: "ai",
+      id,
+      content: `See [${label}](${chunkId}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        ...(server ? { mcp_server: server } : {}),
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: fileId,
+          chunk_id: chunkId,
+          chunk_text: text,
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    }) as Message;
+    const user = userEvent.setup();
+    const olderAnswer = answer("a1", older, olderChunk, "Unstamped passage", "Older doc");
+    const newerAnswer = answer("a2", newer, newerChunk, "Stamped passage", "Newer doc", "docs");
+    render(
+      <DocumentChrome messages={[
+        { type: "human", id: "q1", content: "First question" } as Message,
+        olderAnswer,
+        { type: "human", id: "q2", content: "Second question" } as Message,
+        newerAnswer,
+      ]}>
+        <AIMessageRenderer message={olderAnswer} />
+        <AIMessageRenderer message={newerAnswer} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Older doc" }));
+    expect(await screen.findByText("Couldn't find the document server for this citation.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show in document" })).toBeNull();
+  });
+
+  it("stays on a chunkless page when a passage is inserted before it", async () => {
+    const fileId = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const first = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#1`;
+    const inserted = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#0`;
+    const chunks = (items: Array<Record<string, unknown>>) => ({
+      type: "ai",
+      id: "m-shift",
+      content: `See [Cited doc](${first}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found ${items.length} chunks for query in pipeline "productstrategycy26":\n${JSON.stringify(items)}\n`,
+      }],
+    }) as Message;
+    const user = userEvent.setup();
+    const initial = chunks([
+      { file_id: fileId, chunk_id: first, chunk_text: "Page with id", regions: [{ pageNo: 1 }] },
+      { file_id: fileId, chunk_text: "Page without id", regions: [{ pageNo: 2 }] },
+    ]);
+    const view = render(
+      <DocumentChrome messages={[initial]}>
+        <AIMessageRenderer message={initial} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Cited doc" }));
+    await user.click(await screen.findByRole("button", { name: "Next page" }));
+    expect(screen.getByText("Page without id")).toBeInTheDocument();
+    const shifted = chunks([
+      { file_id: fileId, chunk_id: inserted, chunk_text: "Inserted page", regions: [{ pageNo: 9 }] },
+      { file_id: fileId, chunk_id: first, chunk_text: "Page with id", regions: [{ pageNo: 1 }] },
+      { file_id: fileId, chunk_text: "Page without id", regions: [{ pageNo: 2 }] },
+    ]);
+    view.rerender(
+      <DocumentChrome messages={[shifted]}>
+        <AIMessageRenderer message={shifted} />
+      </DocumentChrome>,
+    );
+    expect(screen.getByText("Page without id")).toBeInTheDocument();
+    expect(screen.queryByText("Inserted page")).toBeNull();
+  });
+
+  it("keeps Shift+Tab inside the viewer", async () => {
+    const user = userEvent.setup();
+    const message = {
+      type: "ai",
+      id: "m-focus",
+      content: `See [CY26 RHEL](${doc}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: "doc-1",
+          chunk_id: "pipelines/doc.pdf#1",
+          chunk_text: "page text",
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    } as Message;
+    render(
+      <DocumentChrome messages={[message]}>
+        <div />
+      </DocumentChrome>,
+    );
+    await user.click(within(screen.getByRole("complementary", { name: "References" })).getByRole("button", { name: /CY26 RHEL/ }));
+    const dialog = await screen.findByRole("dialog", { name: "CY26 RHEL" });
+    dialog.focus();
+    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true }));
+    expect(screen.getByRole("button", { name: "Show in document" })).toHaveFocus();
+  });
+
+  it("ignores a sign-in failure for a page that is no longer showing", async () => {
+    clearCitedPageCache();
+    const fileId = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const first = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#1`;
+    const second = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#2`;
+    let rejectList: (error: unknown) => void = () => undefined;
+    vi.mocked(listMcpAppTools).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      rejectList = reject;
+    }));
+    const user = userEvent.setup();
+    const message = {
+      type: "ai",
+      id: "m-late-auth",
+      content: `See [Cited doc](${first}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 2 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([
+          { file_id: fileId, chunk_id: first, chunk_text: "First page", regions: [{ pageNo: 1 }] },
+          { file_id: fileId, chunk_id: second, chunk_text: "Second page", regions: [{ pageNo: 2 }] },
+        ])}\n`,
+      }],
+    } as Message;
+    render(
+      <DocumentChrome messages={[message]}>
+        <AIMessageRenderer message={message} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Cited doc" }));
+    await user.click(await screen.findByRole("button", { name: "Show in document" }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    rejectList(new McpAuthorizationRequired("docs"));
+    expect(await screen.findByText("Second page")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull();
+  });
+
+  it("leaves an unretrieved document link inside the passage", async () => {
+    const fileId = "1cNsyB6IoH4rpHM6lKeRdGkgO0Vzvy1f4-RvkRJ_6NmA";
+    const chunkId = `pipelines/productstrategycy26/stages/crawl/${fileId}.pdf#1`;
+    const user = userEvent.setup();
+    const message = {
+      type: "ai",
+      id: "m-passage-link",
+      content: `See [Cited doc](${chunkId}).`,
+      tool_calls: [{
+        name: "get_chunks_for_embeddings",
+        mcp_server: "docs",
+        content: `Found 1 chunks for query in pipeline "productstrategycy26":\n${JSON.stringify([{
+          file_id: fileId,
+          chunk_id: chunkId,
+          chunk_text: "See [Outside](https://docs.google.com/document/d/not-retrieved) in the page.",
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    } as Message;
+    render(
+      <DocumentChrome messages={[message]}>
+        <AIMessageRenderer message={message} />
+      </DocumentChrome>,
+    );
+    await user.click(screen.getByRole("button", { name: "Cited doc" }));
+    const link = await screen.findByRole("link", { name: "Outside" });
+    expect(link).toHaveAttribute("href", "https://docs.google.com/document/d/not-retrieved");
+  });
+
   it("leaves a document link outside the viewer when it was not retrieved", () => {
     const message = {
       type: "ai",

@@ -5,6 +5,23 @@ import { rememberChatServers, serversFromMessages } from "../lib/processed-docum
 import { DocumentOpenContext } from "./document-open-context";
 import { SourceDocumentViewer } from "./SourceDocumentViewer";
 
+function messagesForTurn(messages: readonly unknown[], turnId: string | null): readonly unknown[] {
+  const starts: number[] = [];
+  messages.forEach((message, index) => {
+    const human = Boolean(message) && typeof message === "object" && String((message as { type?: unknown }).type).toLowerCase() === "human";
+    if (human) starts.push(index);
+  });
+  const slices = starts.length > 0
+    ? starts.map((start, index) => {
+      const human = messages[start] as { id?: unknown };
+      const id = typeof human?.id === "string" && human.id.length > 0 ? human.id : `turn-${start}`;
+      return { id, start, end: starts[index + 1] ?? messages.length };
+    })
+    : (messages.length > 0 ? [{ id: "turn-0", start: 0, end: messages.length }] : []);
+  const open = slices.find((slice) => slice.id === turnId) ?? slices[slices.length - 1];
+  return open ? messages.slice(open.start, open.end) : [];
+}
+
 function pageLabel(pages: number[]): string {
   if (pages.length === 0) return "";
   return `p. ${pages.join(", ")}`;
@@ -98,11 +115,12 @@ export function DocumentChrome({
   const latestSeen = useRef<string | null>(null);
   const openTurn = turns.find((turn) => turn.id === openId) ?? turns[turns.length - 1];
   const references = openTurn?.references ?? [];
+  const turnMessages = useMemo(() => messagesForTurn(messages, openTurn?.id ?? null), [messages, openTurn?.id]);
   useEffect(() => {
-    const servers = serversFromMessages(messages);
+    const servers = serversFromMessages(turnMessages);
     rememberChatServers(servers);
     setRecordedServers(servers);
-  }, [messages]);
+  }, [turnMessages]);
   useEffect(() => {
     if (latestId === latestSeen.current) return;
     latestSeen.current = latestId;
