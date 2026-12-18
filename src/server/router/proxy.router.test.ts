@@ -20,6 +20,18 @@ describe('buildToolMessageContent', () => {
     expect(content.status).toBe('error');
   });
 
+  it('forwards the MCP server recorded on the tool result', () => {
+    const content = buildToolMessageContent({
+      type: 'tool',
+      content: 'chunks',
+      tool_call_id: 'call_4',
+      name: 'get_chunks_for_embeddings',
+      additional_kwargs: { mcp_server: 'unstructured-mcp' },
+    });
+
+    expect(content.mcp_server).toBe('unstructured-mcp');
+  });
+
   it('omits status when the tool result carries none', () => {
     const content = buildToolMessageContent({
       type: 'tool',

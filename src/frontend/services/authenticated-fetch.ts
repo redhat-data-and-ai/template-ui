@@ -48,7 +48,7 @@ export function notifySessionExpired() {
 
 export async function authenticatedFetch(
   input: RequestInfo | URL,
-  { handleRateLimit = true, ...init }: RequestInit & { handleRateLimit?: boolean } = {},
+  { handleRateLimit = true, handleAuth = true, ...init }: RequestInit & { handleRateLimit?: boolean; handleAuth?: boolean } = {},
 ): Promise<Response> {
   const headers = new Headers(init.headers);
 
@@ -58,7 +58,7 @@ export async function authenticatedFetch(
 
   const response = await fetch(input, { ...init, headers, credentials: 'include' });
 
-  if (response.status === 401 && onAuthExpired) {
+  if (response.status === 401 && handleAuth && onAuthExpired) {
     void Promise.resolve(onAuthExpired());
     throw new Error('Session expired. Please try again.');
   }

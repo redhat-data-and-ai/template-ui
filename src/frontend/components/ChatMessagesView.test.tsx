@@ -73,6 +73,45 @@ describe('ChatMessagesView — thoughts', () => {
   });
 });
 
+describe('ChatMessagesView — citations for one question', () => {
+  it('shows an older answer when its Citations button is clicked', () => {
+    const store = makeStore();
+    const chunk = (fileId: string, text: string) => ({
+      type: 'ai',
+      id: `ai-${fileId}`,
+      content: 'Answer',
+      tool_calls: [{
+        name: 'get_chunks_for_embeddings',
+        content: `Found 1 chunks for query in pipeline "analyzeproductrhel":\n${JSON.stringify([{
+          file_id: fileId,
+          chunk_id: `pipelines/${fileId}.pdf#1`,
+          chunk_text: text,
+          regions: [{ pageNo: 1 }],
+        }])}\n`,
+      }],
+    }) as unknown as Message;
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
+          chunk('doc-1', 'First document'),
+          { type: 'human', id: 'q2', content: 'What about edge?' } as unknown as Message,
+          chunk('doc-2', 'Second document'),
+        ] })} />
+      </Provider>,
+    );
+    const rail = screen.getByRole('complementary', { name: 'References' });
+    expect(within(rail).getByText('Second document')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide references' }));
+    expect(screen.queryByRole('complementary', { name: 'References' })).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Citations' })[0]);
+    const older = screen.getByRole('complementary', { name: 'References' });
+    expect(within(older).getByText('First document')).toBeInTheDocument();
+    expect(within(older).getByText('What is the RHEL plan?')).toBeInTheDocument();
+    expect(within(older).queryByText('Second document')).toBeNull();
+  });
+});
+
 describe('ChatMessagesView — errorMessage prop', () => {
   beforeEach(() => {
     vi.useFakeTimers();

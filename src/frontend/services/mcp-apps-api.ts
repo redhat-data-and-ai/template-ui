@@ -5,8 +5,31 @@
  * OAuth tokens stay server-side. Safe for multi-pod: each call is request-scoped.
  */
 
-import { authenticatedFetch, parseRetryAfterSeconds } from './authenticated-fetch';
+import { authenticatedFetch, notifySessionExpired, parseRetryAfterSeconds } from './authenticated-fetch';
 import { buildAgentApiUrl } from '../lib/app-paths';
+
+/** The document server asked the user to sign in. The picture was not requested. */
+export class McpAuthorizationRequired extends Error {
+  readonly mcpName: string;
+
+  constructor(mcpName: string) {
+    super('authorization_required');
+    this.name = 'McpAuthorizationRequired';
+    this.mcpName = mcpName;
+  }
+}
+
+function authorizationRequired(text: string): McpAuthorizationRequired | null {
+  try {
+    const body = JSON.parse(text) as { error?: unknown; mcp_name?: unknown };
+    if (body.error !== 'authorization_required' || typeof body.mcp_name !== 'string' || body.mcp_name.length === 0) {
+      return null;
+    }
+    return new McpAuthorizationRequired(body.mcp_name);
+  } catch {
+    return null;
+  }
+}
 
 export interface McpAppsCallToolResult {
   content?: Array<Record<string, unknown>>;
@@ -78,6 +101,7 @@ async function postMcpAppsJson<T>(
       method: 'POST',
       body: requestBody,
       handleRateLimit: false,
+      handleAuth: false,
     });
     if (response.status === 429 || response.status === 503) {
       const seconds = Math.min(
@@ -92,6 +116,11 @@ async function postMcpAppsJson<T>(
     }
     if (!response.ok) {
       const text = await response.text();
+      if (response.status === 401) {
+        const required = authorizationRequired(text);
+        if (required) throw required;
+        notifySessionExpired();
+      }
       throw new Error(text || `${operation} failed (${response.status})`);
     }
     return (await response.json()) as T;

@@ -227,6 +227,34 @@ describe('agent-rest', () => {
       expect((msgs[0] as any).tool_calls[0].status).toBe(status);
     });
 
+    it('keeps the MCP server recorded on a reloaded tool result', async () => {
+      vi.mocked(authenticatedFetch).mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            values: {
+              messages: [
+                {
+                  type: 'ai',
+                  content: '',
+                  tool_calls: [{ id: 'tc1', name: 'get_chunks_for_embeddings', args: {} }],
+                },
+                {
+                  type: 'tool',
+                  content: 'chunks',
+                  tool_call_id: 'tc1',
+                  additional_kwargs: { mcp_server: 'unstructured-mcp' },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      const msgs = await getThreadState('t1');
+      expect((msgs[0] as any).tool_calls[0].mcp_server).toBe('unstructured-mcp');
+    });
+
     it('keeps think tags inside a tool result', async () => {
       vi.mocked(authenticatedFetch).mockResolvedValue(
         new Response(

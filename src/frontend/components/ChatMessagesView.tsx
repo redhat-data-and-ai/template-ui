@@ -7,13 +7,12 @@ import { bindToolApprovals, useInterruptApprovals } from "../hooks/useInterruptA
 import type { ToolApproval } from "../hooks/useInterruptApprovals";
 import { InputForm } from "./InputForm";
 import { McpStatusPanel } from "./McpStatusPanel";
-import { useState, ReactNode, useMemo, useEffect, useRef, Fragment, cloneElement, isValidElement } from "react";
+import { useState, ReactNode, useMemo, useEffect, useRef, useContext, useCallback, Fragment, cloneElement, isValidElement } from "react";
 import { cn } from "../lib/utils";
 import {
   Dropdown,
   DropdownItem,
   DropdownList,
-  Label,
   MenuToggle,
   type MenuToggleElement,
 } from "@patternfly/react-core";
@@ -34,6 +33,9 @@ import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButt
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
+import { DocumentOpenContext } from "./document-open-context";
+import { DocumentChrome } from "./DocumentReferences";
+import { citationTurns, fileIdFromCitationHref, fileIdFromDocumentUrl, isInAppHref, joinSplitCitationLinks } from "../lib/document-references";
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -238,6 +240,8 @@ function MessageActionsRow({
   traceId,
   userId,
   existingFeedback,
+  turnId,
+  showCitations,
 }: {
   isLastAiInTurn: boolean;
   copyText: string;
@@ -246,7 +250,10 @@ function MessageActionsRow({
   traceId: string | null;
   userId?: string;
   existingFeedback: 'up' | 'down' | null;
+  turnId: string | null;
+  showCitations: boolean;
 }) {
+  const documents = useContext(DocumentOpenContext);
   const fb = useFeedback({ messageId, traceId, chatId, userId, existingFeedback });
 
   return (
@@ -256,6 +263,15 @@ function MessageActionsRow({
           <>
             <MessageCopyButton text={copyText} />
             <FeedbackButtons fb={fb} />
+            {showCitations && turnId ? (
+              <button
+                type="button"
+                onClick={() => documents?.selectTurn(turnId)}
+                className="ml-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted"
+              >
+                Citations
+              </button>
+            ) : null}
           </>
         )}
         <span className="inline-flex items-center gap-1 ml-2 text-[11px] text-muted-foreground" aria-label="AI-generated content">
@@ -265,6 +281,49 @@ function MessageActionsRow({
       </div>
       {isLastAiInTurn && <FeedbackCommentBox fb={fb} />}
     </>
+  );
+}
+
+function turnIdFor(messages: Message[], messageIndex: number): string | null {
+  if (messages[messageIndex]?.type !== 'ai') return null;
+  for (let index = messageIndex - 1; index >= 0; index -= 1) {
+    if (messages[index]?.type !== 'human') continue;
+    const id = messages[index]?.id;
+    return typeof id === 'string' && id.length > 0 ? id : `turn-${index}`;
+  }
+  return 'turn-0';
+}
+
+function CitationLink({ className, children, href }: MdComponentProps) {
+  const documents = useContext(DocumentOpenContext);
+  const link = typeof href === "string" ? href : "";
+  const fileId = fileIdFromCitationHref(link);
+  const linkedDocument = fileIdFromDocumentUrl(link);
+  const opensInViewer = Boolean(fileId) && !(linkedDocument && !documents?.hasReference(fileId));
+  if (fileId && opensInViewer) {
+    return (
+      <button
+        type="button"
+        className={cn("citation-link", className)}
+        onClick={() => documents?.openDocument(fileId, link)}
+      >
+        {children}
+      </button>
+    );
+  }
+  if (isInAppHref(link, globalThis.location?.origin ?? "")) {
+    return <span className={cn("text-primary", className)}>{children}</span>;
+  }
+  return (
+    <a
+      className={cn("text-primary underline hover:text-primary/80", className)}
+      href={link}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {children}
+      <span className="sr-only"> (opens in new tab)</span>
+    </a>
   );
 }
 
@@ -289,20 +348,7 @@ const mdComponents = {
       {children}
     </p>
   ),
-  a: ({ className, children, href, ...props }: MdComponentProps) => (
-    <Label isCompact className="mx-0.5">
-      <a
-        className={cn("text-primary hover:text-primary/80 text-xs", className)}
-        href={href as string}
-        target="_blank"
-        rel="noopener noreferrer"
-        {...props}
-      >
-        {children}
-        <span className="sr-only"> (opens in new tab)</span>
-      </a>
-    </Label>
-  ),
+  a: CitationLink,
   ul: ({ className, children, ...props }: MdComponentProps) => (
     <ul className={cn("list-disc pl-6 mb-3 space-y-1", className)} {...props}>
       {children}
@@ -719,7 +765,7 @@ function ThoughtProcess({
         <div className={cn('ml-1 pl-3 border-l-2 border-muted-foreground/15 space-y-2', !open && 'hidden')}>
           {thought ? (
             <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{thought}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{joinSplitCitationLinks(thought)}</ReactMarkdown>
             </div>
           ) : null}
           {children}
@@ -753,6 +799,21 @@ interface AIMessageRendererProps {
 export function AIMessageRenderer({
   message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
+  const documents = useContext(DocumentOpenContext);
+  const keepDocumentInPage = useCallback((event: React.MouseEvent) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const anchor = target.closest("a");
+    if (!(anchor instanceof HTMLAnchorElement)) return;
+    const href = anchor.getAttribute("href") ?? "";
+    const fileId = fileIdFromCitationHref(href);
+    if (fileIdFromDocumentUrl(href) && fileId && !documents?.hasReference(fileId)) return;
+    const staysInChat = fileId !== null || isInAppHref(href, globalThis.location?.origin ?? "");
+    if (!staysInChat) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (fileId) documents?.openDocument(fileId, href);
+  }, [documents]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
   const messageKey = JSON.stringify(message);
@@ -852,7 +913,7 @@ export function AIMessageRenderer({
                   )}
                 </div>
                 <div className="ai-response-body flex-1 min-w-0">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{segment.text}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{joinSplitCitationLinks(segment.text)}</ReactMarkdown>
                 </div>
               </div>
             );
@@ -870,7 +931,7 @@ export function AIMessageRenderer({
                   toolCount={0}
                 >
                   <div className="text-[13px] leading-relaxed text-muted-foreground/60 italic [&_strong]:font-medium [&_strong]:text-muted-foreground/70 [&_p]:mb-1.5 [&_p:last-child]:mb-0">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{item.text}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeSanitize, markdownSanitizeSchema]]} components={mdComponents}>{joinSplitCitationLinks(item.text)}</ReactMarkdown>
                   </div>
                 </ThoughtProcess>
               );
@@ -1028,7 +1089,7 @@ export function AIMessageRenderer({
   }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent]);
 
   return (
-    <div className="space-y-2 w-full">
+    <div className="space-y-2 w-full" onClickCapture={keepDocumentInPage}>
       {renderMessage}
     </div>
   );
@@ -1192,8 +1253,16 @@ export function ChatMessagesView({
   }, [messages, pendingInterrupts, scrollAreaRef]);
 
   const showExport = Boolean(onExportMarkdown && onExportJson && messages.length > 0);
+  const citedTurnIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const turn of citationTurns(messages)) {
+      if (turn.references.length > 0) ids.add(turn.id);
+    }
+    return ids;
+  }, [messages]);
 
   return (
+    <DocumentChrome messages={messages}>
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
       <div
         aria-live="polite"
@@ -1266,6 +1335,7 @@ export function ChatMessagesView({
               !isLoading;
 
             const isLastAiInTurn = message.type === 'ai';
+            const answerTurnId = turnIdFor(messages, messageIndex);
 
             return (
             <div
@@ -1305,6 +1375,8 @@ export function ChatMessagesView({
                     traceId={traceId}
                     userId={userId}
                     existingFeedback={messageFeedback[lastTurnMessage.id ?? `msg-${messageIndex}`] ?? null}
+                    turnId={answerTurnId}
+                    showCitations={answerTurnId != null && citedTurnIds.has(answerTurnId)}
                   />
                   {showResponseTiming && (
                     <div aria-hidden="true" className="pl-11 mt-1 space-y-0.5 text-muted-foreground">
@@ -1402,5 +1474,6 @@ export function ChatMessagesView({
         </div>
       </div>
     </div>
+    </DocumentChrome>
   );
 }

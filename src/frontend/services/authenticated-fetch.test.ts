@@ -117,6 +117,16 @@ describe('authenticated-fetch', () => {
       expect(cb).toHaveBeenCalled();
     });
 
+    it('returns a 401 without ending the session when auth handling is off', async () => {
+      const cb = vi.fn();
+      setAuthExpiredCallback(cb);
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('connect', { status: 401 })));
+
+      const response = await authenticatedFetch('/api/test', { handleAuth: false });
+      expect(response.status).toBe(401);
+      expect(cb).not.toHaveBeenCalled();
+    });
+
     it('calls onRateLimited and throws on 429', async () => {
       const cb = vi.fn();
       setRateLimitCallback(cb);

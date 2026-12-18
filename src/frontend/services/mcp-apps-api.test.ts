@@ -9,12 +9,14 @@ vi.mock('../lib/app-paths', () => ({
   buildAgentApiUrl: (path: string) => `/api/proxy/agent${path}`,
 }));
 
+import * as authenticatedFetchModule from './authenticated-fetch';
 import { authenticatedFetch } from './authenticated-fetch';
 import {
   callMcpAppTool,
   listMcpAppResources,
   listMcpAppResourceTemplates,
   listMcpAppTools,
+  McpAuthorizationRequired,
   readMcpAppResource,
 } from './mcp-apps-api';
 
@@ -153,6 +155,7 @@ describe('mcp-apps-api', () => {
       {
         method: 'POST',
         handleRateLimit: false,
+        handleAuth: false,
         body: JSON.stringify({ uri: 'showcase://sample.json' }),
       },
     );
@@ -187,6 +190,7 @@ describe('mcp-apps-api', () => {
       {
         method: 'POST',
         handleRateLimit: false,
+        handleAuth: false,
         body: JSON.stringify({ cursor: 'next' }),
       },
     );
@@ -211,6 +215,7 @@ describe('mcp-apps-api', () => {
       {
         method: 'POST',
         handleRateLimit: false,
+        handleAuth: false,
         body: JSON.stringify({ cursor: 'c1' }),
       },
     );
@@ -238,12 +243,45 @@ describe('mcp-apps-api', () => {
       {
         method: 'POST',
         handleRateLimit: false,
+        handleAuth: false,
         body: JSON.stringify({ cursor: 'c0' }),
       },
     );
     expect(result.tools?.[0]?.name).toBe('show_chart');
     expect(result.tools?.[0]?.inputSchema).toEqual({ type: 'object' });
     expect(result.nextCursor).toBe('page-2');
+  });
+
+  it('turns a document-server sign-in response into a named error', async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(
+      new Response(JSON.stringify({
+        error: 'authorization_required',
+        mcp_name: 'unstructured-mcp',
+        connect_url: '/mcp/unstructured-mcp/connect',
+      }), { status: 401, headers: { 'Content-Type': 'application/json' } }),
+    );
+
+    const notify = vi.spyOn(authenticatedFetchModule, 'notifySessionExpired').mockImplementation(() => undefined);
+    const error = await listMcpAppTools('unstructured-mcp').catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(McpAuthorizationRequired);
+    expect((error as McpAuthorizationRequired).mcpName).toBe('unstructured-mcp');
+    expect(notify).not.toHaveBeenCalled();
+    notify.mockRestore();
+  });
+
+  it('leaves an app-session 401 as a normal failure', async () => {
+    vi.mocked(authenticatedFetch).mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Not authenticated' }), { status: 401 }),
+    );
+
+    const notify = vi.spyOn(authenticatedFetchModule, 'notifySessionExpired').mockImplementation(() => undefined);
+    const error = await callMcpAppTool('unstructured-mcp', 'get_citation_image', {}).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(McpAuthorizationRequired);
+    expect(notify).toHaveBeenCalledOnce();
+    notify.mockRestore();
   });
 
   it('callMcpAppTool posts tool name and arguments', async () => {
@@ -261,6 +299,7 @@ describe('mcp-apps-api', () => {
       {
         method: 'POST',
         handleRateLimit: false,
+        handleAuth: false,
         body: JSON.stringify({ name: 'refresh_showcase', arguments: { topic: 'a' } }),
       },
     );
