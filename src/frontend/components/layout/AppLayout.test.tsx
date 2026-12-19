@@ -155,6 +155,17 @@ describe('AppLayout — masthead toolbar', () => {
     vi.mocked(getAllThreadsByUserId).mockResolvedValue([]);
   });
 
+  it('keeps the sidebar toggle inside the masthead main area so the header stays on one row', async () => {
+    const store = createTestStore();
+    renderLayout(store);
+
+    const sidebarToggle = screen.getByRole('button', { name: 'Toggle sidebar' });
+    expect(sidebarToggle.closest('.pf-v6-c-masthead__main')).not.toBeNull();
+    await waitFor(() => {
+      expect(store.getState().chats.threadsListHydrated).toBe(true);
+    });
+  });
+
   it('shows the theme toggle right after the debug toggle', async () => {
     const store = createTestStore();
     store.dispatch(setTheme('dark'));
