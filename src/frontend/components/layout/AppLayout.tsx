@@ -24,6 +24,7 @@ import { KeyboardShortcutsDialog } from '../KeyboardShortcutsDialog';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { SessionExpiredModal } from '../SessionExpiredModal';
 import { DebugToggle } from '../DebugToggle';
+import { ThemeToggle } from './ThemeToggle';
 import { useAppSelector, useAppDispatch } from '../../redux/hooks';
 import {
   selectAllChats,
@@ -470,18 +471,18 @@ export function AppLayout({ children }: AppLayoutProps) {
 
   const masthead = (
     <Masthead display={{ default: 'inline' }} className="!bg-card !border-b !border-border">
-      <MastheadToggle>
-        <PageToggleButton
-          variant="plain"
-          aria-label="Toggle sidebar"
-          isSidebarOpen={!sidebarCollapsed}
-          onSidebarToggle={() => setSidebarCollapsed((prev) => !prev)}
-          id="nav-toggle"
-        >
-          <BarsIcon />
-        </PageToggleButton>
-      </MastheadToggle>
       <MastheadMain>
+        <MastheadToggle>
+          <PageToggleButton
+            variant="plain"
+            aria-label="Toggle sidebar"
+            isSidebarOpen={!sidebarCollapsed}
+            onSidebarToggle={() => setSidebarCollapsed((prev) => !prev)}
+            id="nav-toggle"
+          >
+            <BarsIcon />
+          </PageToggleButton>
+        </MastheadToggle>
         <MastheadBrand>
           <Link to="/" className="flex items-center gap-2 no-underline text-inherit" style={{ textDecoration: 'none', color: 'inherit' }}>
             <div className="flex items-center gap-2">
@@ -508,6 +509,9 @@ export function AppLayout({ children }: AppLayoutProps) {
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
                 <DebugToggle />
+              </ToolbarItem>
+              <ToolbarItem>
+                <ThemeToggle />
               </ToolbarItem>
             </ToolbarGroup>
           </ToolbarContent>
