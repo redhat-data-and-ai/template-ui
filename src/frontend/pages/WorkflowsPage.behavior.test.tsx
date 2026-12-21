@@ -496,6 +496,20 @@ describe('edit schedule', () => {
     expect(listWorkflows).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { cron: '*/15 * * * *', freq: 'interval', label: 'interval' },
+    { cron: '30 * * * *', freq: 'hourly', label: 'hourly' },
+    { cron: '0 9 15 1,7 *', freq: 'monthly', label: 'monthly with specific months' },
+    { cron: '0 9 * * 1-5', freq: 'weekly', label: 'weekly with day range' },
+  ])('opens the edit form with a $label cron expression', async ({ cron, freq }) => {
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+    const freqSelect = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    expect(freqSelect.value).toBe(freq);
+  });
+
   it('reports a failed update with the default message', async () => {
     vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron: '0 9 * * MON', notification: undefined });
     vi.mocked(updateWorkflow).mockRejectedValue('server error');
@@ -743,6 +757,65 @@ describe('create schedule form', () => {
     expect(within(accountDialog).getByTestId('service-account-disclaimer')).toHaveTextContent('Use a dedicated account.');
     expect(accountDialog).toHaveClass('w-fit');
     expect(accountDialog).not.toHaveClass('max-w-lg');
+  });
+
+  it('creates a schedule with interval frequency', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'interval-job' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Run check' } });
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'interval' } });
+
+    const intervalSelect = dialog.querySelector('#wf-interval') as HTMLSelectElement;
+    fireEvent.change(intervalSelect, { target: { value: '15' } });
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      cron: '*/15 * * * *',
+    }));
+    created.resolve({ id: 'int-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('creates a schedule with hourly frequency', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'hourly-job' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Hourly sync' } });
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'hourly' } });
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      cron: '0 * * * *',
+    }));
+    created.resolve({ id: 'hourly-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('toggles a day of week in the weekly form', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'weekly' } });
+
+    const dowGroup = within(dialog).getByRole('group', { name: /Days of week/ });
+    const monBtn = within(dowGroup).getByRole('button', { name: 'Mon' });
+    expect(monBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(monBtn);
+    expect(monBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(monBtn);
+    expect(monBtn).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('creates a monthly schedule with specific months and day', async () => {
