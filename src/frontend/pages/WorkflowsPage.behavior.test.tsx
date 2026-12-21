@@ -434,7 +434,7 @@ describe('edit schedule', () => {
     name: 'report',
     prompt: 'Write the report',
     description: 'Weekly report',
-    cron: null,
+    cron: '0 9 * * *',
     service_account: 'reports',
     timeout_minutes: 45,
     retries: 2,
@@ -529,6 +529,29 @@ describe('edit schedule', () => {
     expect(updateWorkflow).toHaveBeenCalledWith('report', expect.objectContaining({
       cron: '0 */2 * * *',
       prompt: 'Updated prompt',
+    }));
+    save.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('treats a missing cron as custom on edit', async () => {
+    const save = deferred<void>();
+    vi.mocked(updateWorkflow).mockReturnValue(save.promise);
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron: null });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    expect(freqSelect.value).toBe('custom');
+    expect(within(dialog).getByText(/cannot be edited with the visual builder/)).toBeVisible();
+
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'New prompt' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(updateWorkflow).toHaveBeenCalledWith('report', expect.objectContaining({
+      cron: undefined,
+      prompt: 'New prompt',
     }));
     save.resolve();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

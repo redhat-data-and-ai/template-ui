@@ -655,7 +655,7 @@ const TIMEZONES = [
 ];
 
 function buildCron(freq: Frequency, minute: number, hour: number, daysOfWeek: string[], dayOfMonth: number, interval: number, months: string[]): string | null {
-  const monField = months.length > 0 ? months.join(',') : '*';
+  const monField = months.length > 0 ? [...months].sort((a, b) => Number(a) - Number(b)).join(',') : '*';
   switch (freq) {
     case 'interval': return `*/${interval} * * * *`;
     case 'hourly': return `${minute} * * * *`;
@@ -771,7 +771,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig; timezone?: string };
 }>) {
   const isEdit = !!editMode;
-  const parsed = editMode?.cron ? parseCron(editMode.cron) : null;
+  const parsed = editMode ? (editMode.cron ? parseCron(editMode.cron) : CUSTOM) : null;
   const [name, setName] = useState(editMode?.name || '');
   const [description, setDescription] = useState(editMode?.description || '');
   const [prompt, setPrompt] = useState(editMode?.prompt || '');
@@ -861,7 +861,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
 
   const validationError = (): string | undefined => {
     if (!name || !prompt) return 'Name and prompt are required.';
-    if (!cron) return 'Schedule is required.';
+    if (!cron && frequency !== 'custom') return 'Schedule is required.';
     if (schedHour < 0 || schedHour > 23) return 'Hour must be between 0 and 23.';
     if (schedMinute < 0 || schedMinute > 59) return 'Minute must be between 0 and 59.';
     if (frequency === 'weekly' && daysOfWeek.length === 0) return 'Select at least one day of the week.';
