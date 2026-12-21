@@ -333,7 +333,7 @@ function EditModal({ wf, onClose, onSaved }: Readonly<{ wf: WorkflowSummary; onC
   const [detail, setDetail] = useState<{
     name: string; cron: string; prompt: string; description: string;
     service_account: string; timeout_minutes: number; retries: number;
-    auto_approve?: boolean; notification?: NotificationConfig;
+    auto_approve?: boolean; notification?: NotificationConfig; timezone?: string;
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
@@ -351,6 +351,7 @@ function EditModal({ wf, onClose, onSaved }: Readonly<{ wf: WorkflowSummary; onC
           retries: d.retries,
           auto_approve: d.auto_approve,
           notification: d.notification,
+          timezone: d.schedule?.timezone,
         });
       })
       .catch((err) => {
@@ -590,15 +591,209 @@ function submitLabel(busy: boolean, isEdit: boolean): string {
   return isEdit ? 'Save Changes' : 'Create Schedule';
 }
 
+type Frequency = 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
+
+const FREQUENCY_LABELS: Record<Frequency, string> = {
+  interval: 'Every N minutes',
+  hourly: 'Hourly',
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  custom: 'Custom (cron)',
+};
+
+
+const DAYS_OF_WEEK = [
+  { value: 'MON', label: 'Mon' },
+  { value: 'TUE', label: 'Tue' },
+  { value: 'WED', label: 'Wed' },
+  { value: 'THU', label: 'Thu' },
+  { value: 'FRI', label: 'Fri' },
+  { value: 'SAT', label: 'Sat' },
+  { value: 'SUN', label: 'Sun' },
+] as const;
+
+const MONTHS = [
+  { value: '1', label: 'Jan' }, { value: '2', label: 'Feb' },
+  { value: '3', label: 'Mar' }, { value: '4', label: 'Apr' },
+  { value: '5', label: 'May' }, { value: '6', label: 'Jun' },
+  { value: '7', label: 'Jul' }, { value: '8', label: 'Aug' },
+  { value: '9', label: 'Sep' }, { value: '10', label: 'Oct' },
+  { value: '11', label: 'Nov' }, { value: '12', label: 'Dec' },
+] as const;
+
+const MONTH_PRESETS: { label: string; months: string[] }[] = [
+  { label: 'Every month', months: [] },
+  { label: 'Quarterly', months: ['1', '4', '7', '10'] },
+  { label: 'Half-yearly', months: ['1', '7'] },
+  { label: 'Yearly', months: ['1'] },
+];
+
+const DAYS_IN_MONTH: Record<string, number> = {
+  '1': 31, '2': 29, '3': 31, '4': 30, '5': 31, '6': 30,
+  '7': 31, '8': 31, '9': 30, '10': 31, '11': 30, '12': 31,
+};
+
+function maxDaysForMonths(selected: string[]): number {
+  if (selected.length === 0) return 31;
+  return Math.min(...selected.map(m => DAYS_IN_MONTH[m] ?? 31));
+}
+
+const TIMEZONES = [
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Kolkata',
+  'Asia/Tokyo',
+  'Asia/Shanghai',
+  'Australia/Sydney',
+];
+
+function buildCron(freq: Frequency, minute: number, hour: number, daysOfWeek: string[], dayOfMonth: number, interval: number, months: string[]): string | null {
+  const monField = months.length > 0 ? [...months].sort((a, b) => Number(a) - Number(b)).join(',') : '*';
+  switch (freq) {
+    case 'interval': return `*/${interval} * * * *`;
+    case 'hourly': return `${minute} * * * *`;
+    case 'daily': return `${minute} ${hour} * * *`;
+    case 'weekly': return `${minute} ${hour} * * ${daysOfWeek.join(',')}`;
+    case 'monthly': return `${minute} ${hour} ${dayOfMonth} ${monField} *`;
+    case 'custom': return null;
+  }
+}
+
+const DOW_MAP: Record<string, string> = { '0': 'SUN', '1': 'MON', '2': 'TUE', '3': 'WED', '4': 'THU', '5': 'FRI', '6': 'SAT', '7': 'SUN' };
+const DOW_NAMES = new Set(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']);
+function expandDowRange(token: string): string[] | null {
+  const resolved = DOW_MAP[token] ?? token.toUpperCase();
+  if (DOW_NAMES.has(resolved)) return [resolved];
+  const rangeMatch = token.match(/^(\d)-(\d)$/);
+  if (rangeMatch) {
+    const start = Number.parseInt(rangeMatch[1], 10);
+    const end = Number.parseInt(rangeMatch[2], 10);
+    if (start >= 0 && end <= 7 && start <= end) {
+      const result: string[] = [];
+      for (let i = start; i <= end; i++) {
+        const day = DOW_MAP[String(i)];
+        if (day) result.push(day);
+      }
+      return result.length > 0 ? result : null;
+    }
+  }
+  return null;
+}
+
+const DEFAULTS: { frequency: Frequency; minute: number; hour: number; daysOfWeek: string[]; dayOfMonth: number; interval: number; months: string[] } =
+  { frequency: 'daily', minute: 0, hour: 9, daysOfWeek: ['MON'], dayOfMonth: 1, interval: 30, months: [] };
+
+function isStrictInt(s: string): boolean {
+  return /^\d+$/.test(s);
+}
+
+function parseMonthField(monF: string): string[] | null {
+  if (monF === '*') return [];
+  const tokens = monF.split(',');
+  const result: string[] = [];
+  for (const t of tokens) {
+    if (!isStrictInt(t)) return null;
+    const v = Number.parseInt(t, 10);
+    if (v < 1 || v > 12) return null;
+    result.push(String(v));
+  }
+  return result.length > 0 ? [...new Set(result)] : null;
+}
+
+const CUSTOM: typeof DEFAULTS = { ...DEFAULTS, frequency: 'custom' };
+
+function parseCron(cron: string): typeof DEFAULTS {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return CUSTOM;
+
+  const [minF, hourF, domF, monF, dowF] = parts;
+
+  const intervalMatch = minF.match(/^\*\/(\d+)$/);
+  if (intervalMatch && hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
+    const n = Number.parseInt(intervalMatch[1], 10);
+    if (n < 1 || n > 59) return CUSTOM;
+    return { ...DEFAULTS, frequency: 'interval', interval: n };
+  }
+
+  if (!isStrictInt(minF)) return CUSTOM;
+  const min = Number.parseInt(minF, 10);
+  if (min < 0 || min > 59) return CUSTOM;
+
+  if (hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
+    return { ...DEFAULTS, frequency: 'hourly', minute: min };
+  }
+
+  if (!isStrictInt(hourF)) return CUSTOM;
+  const hr = Number.parseInt(hourF, 10);
+  if (hr < 0 || hr > 23) return CUSTOM;
+
+  const parsedMonths = parseMonthField(monF);
+
+  if (domF === '*' && dowF !== '*' && monF === '*') {
+    const tokens = dowF.split(',');
+    const allDays: string[] = [];
+    let valid = true;
+    for (const t of tokens) {
+      const expanded = expandDowRange(t);
+      if (!expanded) { valid = false; break; }
+      allDays.push(...expanded);
+    }
+    if (valid && allDays.length > 0) {
+      return { ...DEFAULTS, frequency: 'weekly', minute: min, hour: hr, daysOfWeek: [...new Set(allDays)] };
+    }
+    return CUSTOM;
+  }
+
+  if (isStrictInt(domF) && dowF === '*' && parsedMonths !== null) {
+    const dom = Number.parseInt(domF, 10);
+    if (dom >= 1 && dom <= 31) {
+      return { ...DEFAULTS, frequency: 'monthly', minute: min, hour: hr, dayOfMonth: dom, months: parsedMonths };
+    }
+  }
+
+  if (domF === '*' && monF === '*' && dowF === '*') {
+    return { ...DEFAULTS, frequency: 'daily', minute: min, hour: hr };
+  }
+
+  return CUSTOM;
+}
+
 function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   onClose: () => void;
   onCreated: () => void;
-  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig };
+  editMode?: { name: string; cron: string; prompt: string; description: string; service_account: string; timeout_minutes: number; retries: number; auto_approve?: boolean; notification?: NotificationConfig; timezone?: string };
 }>) {
   const isEdit = !!editMode;
+  const parsed = editMode ? (editMode.cron ? parseCron(editMode.cron) : CUSTOM) : null;
   const [name, setName] = useState(editMode?.name || '');
   const [description, setDescription] = useState(editMode?.description || '');
   const [prompt, setPrompt] = useState(editMode?.prompt || '');
+  const [frequency, setFrequency] = useState<Frequency>(parsed?.frequency ?? 'daily');
+  const [schedMinute, setSchedMinute] = useState(parsed?.minute ?? 0);
+  const [schedHour, setSchedHour] = useState(parsed?.hour ?? 9);
+  const [hourText, setHourText] = useState(String(parsed?.hour ?? 9).padStart(2, '0'));
+  const [minText, setMinText] = useState(String(parsed?.minute ?? 0).padStart(2, '0'));
+  const onTimeInput = (setText: (s: string) => void, setter: (n: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value.replace(/\D/g, '').slice(0, 2);
+    setText(raw);
+    setter(Number(raw) || 0);
+  };
+  const onTimeBlur = (max: number, setter: (n: number) => void, setText: (s: string) => void, text: string) => () => {
+    const v = Math.max(0, Math.min(max, Number(text) || 0));
+    setter(v);
+    setText(String(v).padStart(2, '0'));
+  };
+  const [daysOfWeek, setDaysOfWeek] = useState<string[]>(parsed?.daysOfWeek ?? ['MON']);
+  const [dayOfMonth, setDayOfMonth] = useState(parsed?.dayOfMonth ?? 1);
+  const [months, setMonths] = useState<string[]>(parsed?.months ?? []);
+  const [schedInterval, setSchedInterval] = useState(parsed?.interval ?? 30);
+  const [timezone, setTimezone] = useState(editMode?.timezone || 'UTC');
   const [cron, setCron] = useState(editMode?.cron || '');
   const [sa, setSa] = useState(editMode?.service_account || '');
   const [accounts, setAccounts] = useState<string[]>([]);
@@ -637,6 +832,18 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
     return () => { current = false; };
   }, []);
 
+  const maxDay = maxDaysForMonths(months);
+  const monthsTouched = useRef(false);
+
+  useEffect(() => {
+    if (monthsTouched.current && dayOfMonth > maxDay) setDayOfMonth(maxDay);
+  }, [months, maxDay, dayOfMonth]);
+
+  useEffect(() => {
+    const built = buildCron(frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months);
+    if (built !== null) setCron(built);
+  }, [frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months]);
+
   const buildNotificationConfig = (): NotificationConfig => {
     const channels: string[] = [];
     if (emailEnabled) channels.push('email');
@@ -652,7 +859,11 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   };
 
   const validationError = (): string | undefined => {
-    if (!name || !prompt || !cron) return 'Name, prompt, and cron are required.';
+    if (!name || !prompt) return 'Name and prompt are required.';
+    if (!cron && frequency !== 'custom') return 'Schedule is required.';
+    if (schedHour < 0 || schedHour > 23) return 'Hour must be between 0 and 23.';
+    if (schedMinute < 0 || schedMinute > 59) return 'Minute must be between 0 and 59.';
+    if (frequency === 'weekly' && daysOfWeek.length === 0) return 'Select at least one day of the week.';
     if (!accounts.includes(sa)) return 'Select a registered service account.';
     if (retries < 1) return 'At least 1 retry is required.';
     if (needsApproval) return 'Both consent and auto-approve must be accepted to create a schedule.';
@@ -667,6 +878,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
     setError('');
     try {
       const notification = buildNotificationConfig();
+      const scheduleOpts = timezone !== 'UTC' ? { cron, timezone } : undefined;
       if (isEdit) {
         await updateWorkflow(name, {
           prompt: prompt || undefined,
@@ -676,6 +888,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
           timeout_minutes: timeoutMin,
           retries,
           notification,
+          ...(scheduleOpts ? { schedule: scheduleOpts } : {}),
         });
       } else {
         await createWorkflow({
@@ -685,6 +898,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
           notification,
           auto_approve: autoApprove,
           consent_accepted: consentAccepted,
+          schedule: scheduleOpts,
         });
       }
       onCreated();
@@ -733,7 +947,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
       <div className="flex flex-col max-h-[85vh]">
         <div className="px-6 py-4 border-b border-border shrink-0">
           <h2 className="text-base font-semibold text-foreground">{isEdit ? `Edit Schedule: ${editMode!.name}` : 'Create Schedule'}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a cron. You can also create schedules via chat.'}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{isEdit ? 'Update the schedule, prompt, or notification settings.' : 'Schedule your agent to run on a recurring schedule. You can also create schedules via chat.'}</p>
         </div>
 
         <form onSubmit={submit} className="flex flex-col flex-1 min-h-0">
@@ -752,13 +966,151 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
               <textarea id="wf-prompt" name="prompt" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Analyze last week's intake data and summarize trends." rows={3} className={`${inputClass} resize-none`} />
             </div>
 
-            <div>
-              <label htmlFor="wf-cron" className="block text-sm font-medium text-foreground mb-1.5">Cron Schedule <span className="text-destructive">*</span></label>
-              <input id="wf-cron" name="cron" value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * MON" className={`${inputClass} font-mono`} />
-              <p className="text-xs text-muted-foreground mt-1">
-                Examples: <code className="bg-secondary/60 px-1 rounded text-[11px]">0 9 * * MON</code> Mon 9 AM,{' '}
-                <code className="bg-secondary/60 px-1 rounded text-[11px]">*/30 * * * *</code> every 30 min
-              </p>
+            <div className="space-y-3">
+              <label htmlFor="wf-freq" className="block text-sm font-medium text-foreground">Frequency <span className="text-destructive">*</span></label>
+
+              <div className="flex gap-2">
+                <select id="wf-freq" value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)} disabled={frequency === 'custom'} className={cn(inputClass, frequency === 'custom' && 'opacity-50 cursor-not-allowed')}>
+                  {(Object.keys(FREQUENCY_LABELS) as Frequency[]).filter(f => f !== 'custom' || frequency === 'custom').map(f => (
+                    <option key={f} value={f}>{FREQUENCY_LABELS[f]}</option>
+                  ))}
+                </select>
+              </div>
+
+              {frequency === 'interval' && (
+                <div>
+                  <label htmlFor="wf-interval" className="block text-xs text-muted-foreground mb-1">Run every (1–59 minutes)</label>
+                  <input id="wf-interval" type="number" min={1} max={59} value={schedInterval} onChange={(e) => { const v = Math.max(1, Math.min(59, Number(e.target.value) || 1)); setSchedInterval(v); }} className={inputClass} />
+                </div>
+              )}
+
+              {(frequency === 'hourly') && (
+                <div>
+                  <label htmlFor="wf-min" className="block text-xs text-muted-foreground mb-1">At minute (0–59)</label>
+                  <input id="wf-min" type="text" inputMode="numeric" maxLength={2} value={minText} onChange={onTimeInput(setMinText, setSchedMinute)} onBlur={onTimeBlur(59, setSchedMinute, setMinText, minText)} className={inputClass} />
+                </div>
+              )}
+
+              {(frequency === 'daily' || frequency === 'weekly' || frequency === 'monthly') && (
+                <div className="flex gap-2">
+                  <div className="flex-1">
+                    <label htmlFor="wf-hour" className="block text-xs text-muted-foreground mb-1">Hour (0–23)</label>
+                    <input id="wf-hour" type="text" inputMode="numeric" maxLength={2} value={hourText} onChange={onTimeInput(setHourText, setSchedHour)} onBlur={onTimeBlur(23, setSchedHour, setHourText, hourText)} className={inputClass} />
+                  </div>
+                  <div className="flex-1">
+                    <label htmlFor="wf-min2" className="block text-xs text-muted-foreground mb-1">Minute</label>
+                    <input id="wf-min2" type="text" inputMode="numeric" maxLength={2} value={minText} onChange={onTimeInput(setMinText, setSchedMinute)} onBlur={onTimeBlur(59, setSchedMinute, setMinText, minText)} className={inputClass} />
+                  </div>
+                </div>
+              )}
+
+              {frequency === 'weekly' && (
+                <div>
+                  <span id="wf-dow-label" className="block text-xs text-muted-foreground mb-1.5">Days of week</span>
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="wf-dow-label">
+                    {DAYS_OF_WEEK.map(d => {
+                      const selected = daysOfWeek.includes(d.value);
+                      return (
+                        <button
+                          key={d.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setDaysOfWeek(prev => selected ? prev.filter(v => v !== d.value) : [...prev, d.value])}
+                          className={cn(
+                            'px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                            selected ? 'bg-primary text-primary-foreground' : 'bg-secondary/60 text-muted-foreground hover:bg-secondary',
+                          )}
+                        >
+                          {d.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {frequency === 'monthly' && (
+                <>
+                  <div>
+                    <label htmlFor="wf-dom" className="block text-xs text-muted-foreground mb-1">Day of month</label>
+                    <select id="wf-dom" value={dayOfMonth} onChange={(e) => setDayOfMonth(Number(e.target.value))} className={inputClass}>
+                      {Array.from({ length: maxDay }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span id="wf-mon-label" className="text-xs text-muted-foreground">Months</span>
+                      <div className="flex gap-1">
+                        {MONTH_PRESETS.map(p => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => { monthsTouched.current = true; setMonths(p.months); }}
+                            className={cn(
+                              'px-1.5 py-0.5 rounded text-[10px] transition-colors cursor-pointer',
+                              JSON.stringify(months.slice().sort()) === JSON.stringify(p.months.slice().sort())
+                                ? 'bg-primary text-primary-foreground'
+                                : 'bg-secondary/40 text-muted-foreground hover:bg-secondary',
+                            )}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1" role="group" aria-labelledby="wf-mon-label">
+                      {MONTHS.map(m => {
+                        const selected = months.includes(m.value);
+                        const isAll = months.length === 0;
+                        return (
+                          <button
+                            key={m.value}
+                            type="button"
+                            aria-pressed={isAll || selected}
+                            onClick={() => { monthsTouched.current = true; setMonths(prev => {
+                              if (prev.length === 0) return [m.value];
+                              if (selected) {
+                                const next = prev.filter(v => v !== m.value);
+                                return next.length === 0 ? [] : next;
+                              }
+                              const next = [...prev, m.value];
+                              return next.length === 12 ? [] : next;
+                            }); }}
+                            className={cn(
+                              'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                              (isAll || selected) ? 'bg-primary text-primary-foreground' : 'bg-secondary/60 text-muted-foreground hover:bg-secondary',
+                            )}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {months.length === 0 && <p className="text-[10px] text-muted-foreground mt-1">All months selected. Click a month to restrict.</p>}
+                  </div>
+                </>
+              )}
+
+              {frequency === 'custom' && (
+                <p className="text-xs text-muted-foreground bg-secondary/40 rounded-md p-2">
+                  This schedule uses a cron expression that cannot be edited with the visual builder. To change the schedule, delete and recreate it.
+                </p>
+              )}
+
+              <div>
+                <label htmlFor="wf-tz" className="block text-xs text-muted-foreground mb-1">Timezone</label>
+                <select id="wf-tz" value={timezone} onChange={(e) => setTimezone(e.target.value)} disabled={isEdit} className={inputClass}>
+                  {(TIMEZONES.includes(timezone) ? TIMEZONES : [timezone, ...TIMEZONES]).map(tz => <option key={tz} value={tz}>{tz}</option>)}
+                </select>
+                {isEdit && <p className="text-[11px] text-muted-foreground mt-0.5">Timezone cannot be changed after creation.</p>}
+              </div>
+
+
+              {cron && (
+                <p className="text-xs text-muted-foreground">
+                  Cron: <code className="bg-secondary/60 px-1 py-0.5 rounded text-[11px] font-mono">{cron}</code>
+                </p>
+              )}
             </div>
 
             <div>

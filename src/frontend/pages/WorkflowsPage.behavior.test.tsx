@@ -80,7 +80,9 @@ async function openCreateForm() {
 function fillRequired(dialog: HTMLElement, account = 'reports') {
   fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Summarize' } });
-  fireEvent.change(within(dialog).getByLabelText(/Cron Schedule/), { target: { value: '0 9 * * MON' } });
+  // Select weekly frequency so cron becomes "0 9 * * MON"
+  const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+  fireEvent.change(freqSelect, { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: account } });
 }
 
@@ -118,7 +120,8 @@ async function registerAccount(username: string) {
 }
 
 function optionNames(form: HTMLElement) {
-  return within(form).getAllByRole('option').map(option => option.textContent);
+  const saSelect = within(form).getByRole('combobox', { name: /Service Account/ });
+  return within(saSelect).getAllByRole('option').map(option => option.textContent);
 }
 
 beforeEach(() => {
@@ -431,7 +434,7 @@ describe('edit schedule', () => {
     name: 'report',
     prompt: 'Write the report',
     description: 'Weekly report',
-    cron: null,
+    cron: '0 9 * * *',
     service_account: 'reports',
     timeout_minutes: 45,
     retries: 2,
@@ -460,11 +463,12 @@ describe('edit schedule', () => {
     expect(getWorkflow).toHaveBeenCalledWith('report');
     expect(within(dialog).getByText('Update the schedule, prompt, or notification settings.')).toBeVisible();
     expect(within(dialog).getByLabelText(/Schedule Name/)).toBeDisabled();
-    expect(within(dialog).getByLabelText(/Cron Schedule/)).toHaveValue('');
     expect(within(dialog).queryByRole('checkbox', { name: /I accept responsibility/ })).not.toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
 
-    fireEvent.change(within(dialog).getByLabelText(/Cron Schedule/), { target: { value: '0 8 * * *' } });
+    // Change hour from 9 (default) to 8 → cron becomes "0 8 * * *"
+    fireEvent.change(within(dialog).getByLabelText(/Hour/), { target: { value: '8' } });
+    fireEvent.blur(within(dialog).getByLabelText(/Hour/));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Notifications' }));
     expect(within(dialog).getByLabelText('In-App Notifications')).not.toBeChecked();
     expect(within(dialog).getByLabelText(/Recipients/)).toHaveValue('team@acme.com');
@@ -490,6 +494,67 @@ describe('edit schedule', () => {
     save.resolve();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(listWorkflows).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { cron: '*/15 * * * *', freq: 'interval', label: 'interval' },
+    { cron: '30 * * * *', freq: 'hourly', label: 'hourly' },
+    { cron: '0 9 15 1,7 *', freq: 'monthly', label: 'monthly with specific months' },
+    { cron: '0 9 * * 1-5', freq: 'weekly', label: 'weekly with day range' },
+  ])('opens the edit form with a $label cron expression', async ({ cron, freq }) => {
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    expect(freqSelect.value).toBe(freq);
+  });
+
+  it('preserves an unrecognised cron on edit without changing it', async () => {
+    const save = deferred<void>();
+    vi.mocked(updateWorkflow).mockReturnValue(save.promise);
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron: '0 */2 * * *' });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    expect(freqSelect.value).toBe('custom');
+    expect(freqSelect).toBeDisabled();
+    expect(within(dialog).getByText(/cannot be edited with the visual builder/)).toBeVisible();
+
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Updated prompt' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(updateWorkflow).toHaveBeenCalledWith('report', expect.objectContaining({
+      cron: '0 */2 * * *',
+      prompt: 'Updated prompt',
+    }));
+    save.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('treats a missing cron as custom on edit', async () => {
+    const save = deferred<void>();
+    vi.mocked(updateWorkflow).mockReturnValue(save.promise);
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron: null });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    expect(freqSelect.value).toBe('custom');
+    expect(within(dialog).getByText(/cannot be edited with the visual builder/)).toBeVisible();
+
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'New prompt' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(updateWorkflow).toHaveBeenCalledWith('report', expect.objectContaining({
+      cron: undefined,
+      prompt: 'New prompt',
+    }));
+    save.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('reports a failed update with the default message', async () => {
@@ -575,7 +640,7 @@ describe('create schedule form', () => {
     const showError = (message: string) => within(dialog).getByText(message);
 
     submitForm(dialog);
-    expect(showError('Name, prompt, and cron are required.')).toBeVisible();
+    expect(showError('Name and prompt are required.')).toBeVisible();
 
     fillRequired(dialog, '');
     submitForm(dialog);
@@ -620,7 +685,7 @@ describe('create schedule form', () => {
     const created = deferred<{ id: string; status: string }>();
     vi.mocked(createWorkflow).mockReturnValue(created.promise);
     const dialog = await openCreateForm();
-    expect(within(dialog).getByText(/Schedule your agent to run on a cron/)).toBeVisible();
+    expect(within(dialog).getByText(/Schedule your agent to run on a recurring schedule/)).toBeVisible();
     fillRequired(dialog);
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Weekly summary' } });
     acceptConsent(dialog);
@@ -739,5 +804,170 @@ describe('create schedule form', () => {
     expect(within(accountDialog).getByTestId('service-account-disclaimer')).toHaveTextContent('Use a dedicated account.');
     expect(accountDialog).toHaveClass('w-fit');
     expect(accountDialog).not.toHaveClass('max-w-lg');
+  });
+
+  it('creates a schedule with interval frequency', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'interval-job' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Run check' } });
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'interval' } });
+
+    const intervalInput = within(dialog).getByLabelText(/Run every/) as HTMLInputElement;
+    fireEvent.change(intervalInput, { target: { value: '13' } });
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      cron: '*/13 * * * *',
+    }));
+    created.resolve({ id: 'int-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('creates a schedule with hourly frequency', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'hourly-job' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Hourly sync' } });
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'hourly' } });
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      cron: '0 * * * *',
+    }));
+    created.resolve({ id: 'hourly-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('toggles a day of week in the weekly form', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'weekly' } });
+
+    const dowGroup = within(dialog).getByRole('group', { name: /Days of week/ });
+    const monBtn = within(dowGroup).getByRole('button', { name: 'Mon' });
+    expect(monBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(monBtn);
+    expect(monBtn).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(monBtn);
+    expect(monBtn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('creates a monthly schedule with specific months and day', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'monthly-report' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Generate report' } });
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
+    fireEvent.change(dom, { target: { value: '15' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jan' }));
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jul' }));
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(await within(dialog).findByRole('button', { name: 'Creating...' })).toBeDisabled();
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'monthly-report',
+      prompt: 'Generate report',
+      cron: '0 9 15 1,7 *',
+    }));
+    created.resolve({ id: 'monthly-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('caps the day-of-month dropdown to 29 when only February is selected', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Feb' }));
+
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(29);
+    expect(options[options.length - 1]).toBe(29);
+  });
+
+  it('caps the day-of-month dropdown to 30 for a 30-day month', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Apr' }));
+
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(30);
+    expect(options[options.length - 1]).toBe(30);
+  });
+
+  it('shows all 31 days when no months are restricted', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(31);
+  });
+
+  it('uses a month preset and deselects a month chip', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    // Click Quarterly preset
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Quarterly' }));
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    expect(within(monthGroup).getByRole('button', { name: 'Jan' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(monthGroup).getByRole('button', { name: 'Feb' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Deselect Jan (removes from the list)
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jan' }));
+    expect(within(monthGroup).getByRole('button', { name: 'Jan' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Add Feb back
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Feb' }));
+    expect(within(monthGroup).getByRole('button', { name: 'Feb' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('clamps the selected day when switching to a month with fewer days', async () => {
+    const dialog = await openCreateForm();
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
+    fireEvent.change(dom, { target: { value: '31' } });
+    expect(dom.value).toBe('31');
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Apr' }));
+
+    await waitFor(() => {
+      expect(dom.value).toBe('30');
+    });
   });
 });
