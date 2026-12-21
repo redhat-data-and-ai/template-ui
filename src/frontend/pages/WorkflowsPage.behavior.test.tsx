@@ -745,6 +745,37 @@ describe('create schedule form', () => {
     expect(accountDialog).not.toHaveClass('max-w-lg');
   });
 
+  it('creates a monthly schedule with specific months and day', async () => {
+    const created = deferred<{ id: string; status: string }>();
+    vi.mocked(createWorkflow).mockReturnValue(created.promise);
+    const dialog = await openCreateForm();
+
+    fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'monthly-report' } });
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Generate report' } });
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    fireEvent.change(dom, { target: { value: '15' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jan' }));
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jul' }));
+
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
+    acceptConsent(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
+
+    expect(await within(dialog).findByRole('button', { name: 'Creating...' })).toBeDisabled();
+    expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'monthly-report',
+      prompt: 'Generate report',
+      cron: '0 9 15 1,7 *',
+    }));
+    created.resolve({ id: 'monthly-id', status: 'active' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('caps the day-of-month dropdown to 29 when only February is selected', async () => {
     const dialog = await openCreateForm();
     const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
