@@ -602,7 +602,6 @@ const FREQUENCY_LABELS: Record<Frequency, string> = {
   custom: 'Custom (cron)',
 };
 
-const INTERVAL_OPTIONS = [5, 10, 15, 30] as const;
 
 const DAYS_OF_WEEK = [
   { value: 'MON', label: 'Mon' },
@@ -718,7 +717,7 @@ function parseCron(cron: string): typeof DEFAULTS {
   const intervalMatch = minF.match(/^\*\/(\d+)$/);
   if (intervalMatch && hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
     const n = Number.parseInt(intervalMatch[1], 10);
-    if (!INTERVAL_OPTIONS.includes(n as 5 | 10 | 15 | 30)) return CUSTOM;
+    if (n < 1 || n > 59) return CUSTOM;
     return { ...DEFAULTS, frequency: 'interval', interval: n };
   }
 
@@ -980,10 +979,8 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
 
               {frequency === 'interval' && (
                 <div>
-                  <label htmlFor="wf-interval" className="block text-xs text-muted-foreground mb-1">Run every</label>
-                  <select id="wf-interval" value={schedInterval} onChange={(e) => setSchedInterval(Number(e.target.value))} className={inputClass}>
-                    {INTERVAL_OPTIONS.map(n => <option key={n} value={n}>{n} minutes</option>)}
-                  </select>
+                  <label htmlFor="wf-interval" className="block text-xs text-muted-foreground mb-1">Run every (1–59 minutes)</label>
+                  <input id="wf-interval" type="number" min={1} max={59} value={schedInterval} onChange={(e) => { const v = Math.max(1, Math.min(59, Number(e.target.value) || 1)); setSchedInterval(v); }} className={inputClass} />
                 </div>
               )}
 

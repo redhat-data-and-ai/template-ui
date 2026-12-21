@@ -816,15 +816,15 @@ describe('create schedule form', () => {
     const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'interval' } });
 
-    const intervalSelect = within(dialog).getByLabelText('Run every') as HTMLSelectElement;
-    fireEvent.change(intervalSelect, { target: { value: '15' } });
+    const intervalInput = within(dialog).getByLabelText(/Run every/) as HTMLInputElement;
+    fireEvent.change(intervalInput, { target: { value: '13' } });
 
     fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
     acceptConsent(dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create Schedule' }));
 
     expect(createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
-      cron: '*/15 * * * *',
+      cron: '*/13 * * * *',
     }));
     created.resolve({ id: 'int-id', status: 'active' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
