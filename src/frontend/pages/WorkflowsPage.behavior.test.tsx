@@ -783,6 +783,26 @@ describe('create schedule form', () => {
     expect(options.length).toBe(31);
   });
 
+  it('uses a month preset and deselects a month chip', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    // Click Quarterly preset
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Quarterly' }));
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    expect(within(monthGroup).getByRole('button', { name: 'Jan' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(monthGroup).getByRole('button', { name: 'Feb' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Deselect Jan (removes from the list)
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Jan' }));
+    expect(within(monthGroup).getByRole('button', { name: 'Jan' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Add Feb back
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Feb' }));
+    expect(within(monthGroup).getByRole('button', { name: 'Feb' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('clamps the selected day when switching to a month with fewer days', async () => {
     const dialog = await openCreateForm();
     const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
