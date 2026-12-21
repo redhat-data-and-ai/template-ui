@@ -9,6 +9,7 @@ import { InputForm } from "./InputForm";
 import { McpStatusPanel } from "./McpStatusPanel";
 import { useState, ReactNode, useMemo, useEffect, useRef, Fragment, cloneElement, isValidElement } from "react";
 import { cn } from "../lib/utils";
+import { isRunningToolCall, toolCallAppearance } from "../lib/tool-call-appearance";
 import {
   Dropdown,
   DropdownItem,
@@ -34,10 +35,6 @@ import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButt
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
-
-function isRunningToolCall(toolCall: { content?: unknown }): boolean {
-  return toolCall.content == null;
-}
 
 function isUserQuestion(value: unknown): boolean {
   if (typeof value === 'string') {
@@ -504,19 +501,6 @@ function visibleToolCalls(message: Message): Array<{ id?: string; name: string; 
   if (!Array.isArray(calls)) return [];
   return calls.filter((tc): tc is { id?: string; name: string; content?: unknown; status?: string } =>
     typeof tc?.name === 'string' && tc.name.length > 0 && tc.name !== 'write_todos');
-}
-
-function toolCallAppearance(toolCall: Pick<TurnToolCall, 'name' | 'content' | 'status'>) {
-  const { name, status } = toolCall;
-  const isMcpAuth = /^mcp__.+_auth$/.test(name);
-  const failed = status === 'error' || (isMcpAuth && status === 'cancelled');
-  const state = failed ? 'error' : isRunningToolCall(toolCall) ? 'running' : 'done';
-  const authLabels = {
-    running: 'MCP authentication',
-    done: 'MCP connected',
-    error: 'MCP authentication failed',
-  };
-  return { isMcpAuth, label: isMcpAuth ? authLabels[state] : name, state } as const;
 }
 
 /** Status under the transcript for the question being answered now. */
