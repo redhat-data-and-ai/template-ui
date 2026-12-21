@@ -629,22 +629,14 @@ const MONTH_PRESETS: { label: string; months: string[] }[] = [
   { label: 'Yearly', months: ['1'] },
 ];
 
-function isLeapYear(year: number): boolean {
-  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-}
-
-function daysInMonth(month: string): number {
-  const base: Record<string, number> = {
-    '1': 31, '2': isLeapYear(new Date().getFullYear()) ? 29 : 28,
-    '3': 31, '4': 30, '5': 31, '6': 30,
-    '7': 31, '8': 31, '9': 30, '10': 31, '11': 30, '12': 31,
-  };
-  return base[month] ?? 31;
-}
+const DAYS_IN_MONTH: Record<string, number> = {
+  '1': 31, '2': 29, '3': 31, '4': 30, '5': 31, '6': 30,
+  '7': 31, '8': 31, '9': 30, '10': 31, '11': 30, '12': 31,
+};
 
 function maxDaysForMonths(selected: string[]): number {
   if (selected.length === 0) return 31;
-  return Math.min(...selected.map(m => daysInMonth(m)));
+  return Math.min(...selected.map(m => DAYS_IN_MONTH[m] ?? 31));
 }
 
 const TIMEZONES = [
@@ -844,9 +836,10 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   }, []);
 
   const maxDay = maxDaysForMonths(months);
+  const monthsTouched = useRef(false);
 
   useEffect(() => {
-    if (dayOfMonth > maxDay) setDayOfMonth(maxDay);
+    if (monthsTouched.current && dayOfMonth > maxDay) setDayOfMonth(maxDay);
   }, [months, maxDay, dayOfMonth]);
 
   useEffect(() => {
@@ -1056,7 +1049,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                           <button
                             key={p.label}
                             type="button"
-                            onClick={() => setMonths(p.months)}
+                            onClick={() => { monthsTouched.current = true; setMonths(p.months); }}
                             className={cn(
                               'px-1.5 py-0.5 rounded text-[10px] transition-colors cursor-pointer',
                               JSON.stringify(months.slice().sort()) === JSON.stringify(p.months.slice().sort())
@@ -1078,7 +1071,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                             key={m.value}
                             type="button"
                             aria-pressed={isAll || selected}
-                            onClick={() => setMonths(prev => {
+                            onClick={() => { monthsTouched.current = true; setMonths(prev => {
                               if (prev.length === 0) return [m.value];
                               if (selected) {
                                 const next = prev.filter(v => v !== m.value);
@@ -1086,7 +1079,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                               }
                               const next = [...prev, m.value];
                               return next.length === 12 ? [] : next;
-                            })}
+                            }); }}
                             className={cn(
                               'px-2 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer',
                               (isAll || selected) ? 'bg-primary text-primary-foreground' : 'bg-secondary/60 text-muted-foreground hover:bg-secondary',

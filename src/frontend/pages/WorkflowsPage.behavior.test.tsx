@@ -744,4 +744,59 @@ describe('create schedule form', () => {
     expect(accountDialog).toHaveClass('w-fit');
     expect(accountDialog).not.toHaveClass('max-w-lg');
   });
+
+  it('caps the day-of-month dropdown to 29 when only February is selected', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Feb' }));
+
+    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(29);
+    expect(options[options.length - 1]).toBe(29);
+  });
+
+  it('caps the day-of-month dropdown to 30 for a 30-day month', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Apr' }));
+
+    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(30);
+    expect(options[options.length - 1]).toBe(30);
+  });
+
+  it('shows all 31 days when no months are restricted', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
+    expect(options.length).toBe(31);
+  });
+
+  it('clamps the selected day when switching to a month with fewer days', async () => {
+    const dialog = await openCreateForm();
+    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    fireEvent.change(freq, { target: { value: 'monthly' } });
+
+    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    fireEvent.change(dom, { target: { value: '31' } });
+    expect(dom.value).toBe('31');
+
+    const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
+    fireEvent.click(within(monthGroup).getByRole('button', { name: 'Apr' }));
+
+    await waitFor(() => {
+      expect(dom.value).toBe('30');
+    });
+  });
 });
