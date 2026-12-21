@@ -629,6 +629,24 @@ const MONTH_PRESETS: { label: string; months: string[] }[] = [
   { label: 'Yearly', months: ['1'] },
 ];
 
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+function daysInMonth(month: string): number {
+  const base: Record<string, number> = {
+    '1': 31, '2': isLeapYear(new Date().getFullYear()) ? 29 : 28,
+    '3': 31, '4': 30, '5': 31, '6': 30,
+    '7': 31, '8': 31, '9': 30, '10': 31, '11': 30, '12': 31,
+  };
+  return base[month] ?? 31;
+}
+
+function maxDaysForMonths(selected: string[]): number {
+  if (selected.length === 0) return 31;
+  return Math.min(...selected.map(m => daysInMonth(m)));
+}
+
 const TIMEZONES = [
   'UTC',
   'US/Eastern',
@@ -661,8 +679,8 @@ function expandDowRange(token: string): string[] | null {
   if (DOW_NAMES.has(resolved)) return [resolved];
   const rangeMatch = token.match(/^(\d)-(\d)$/);
   if (rangeMatch) {
-    const start = parseInt(rangeMatch[1], 10);
-    const end = parseInt(rangeMatch[2], 10);
+    const start = Number.parseInt(rangeMatch[1], 10);
+    const end = Number.parseInt(rangeMatch[2], 10);
     if (start >= 0 && end <= 7 && start <= end) {
       const result: string[] = [];
       for (let i = start; i <= end; i++) {
@@ -688,7 +706,7 @@ function parseMonthField(monF: string): string[] | null {
   const result: string[] = [];
   for (const t of tokens) {
     if (!isStrictInt(t)) return null;
-    const v = parseInt(t, 10);
+    const v = Number.parseInt(t, 10);
     if (v < 1 || v > 12) return null;
     result.push(String(v));
   }
@@ -704,13 +722,13 @@ function parseCron(cron: string): typeof DEFAULTS {
   // */N * * * * → interval (only if N is a supported option)
   const intervalMatch = minF.match(/^\*\/(\d+)$/);
   if (intervalMatch && hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
-    const n = parseInt(intervalMatch[1], 10);
+    const n = Number.parseInt(intervalMatch[1], 10);
     if (!INTERVAL_OPTIONS.includes(n as 5 | 10 | 15 | 30)) return DEFAULTS;
     return { ...DEFAULTS, frequency: 'interval', interval: n };
   }
 
   if (!isStrictInt(minF)) return DEFAULTS;
-  const min = parseInt(minF, 10);
+  const min = Number.parseInt(minF, 10);
   if (min < 0 || min > 59) return DEFAULTS;
 
   // M * * * * → hourly
@@ -719,7 +737,7 @@ function parseCron(cron: string): typeof DEFAULTS {
   }
 
   if (!isStrictInt(hourF)) return DEFAULTS;
-  const hr = parseInt(hourF, 10);
+  const hr = Number.parseInt(hourF, 10);
   if (hr < 0 || hr > 23) return DEFAULTS;
 
   // Parse month field → array of month numbers or empty for *
@@ -743,7 +761,7 @@ function parseCron(cron: string): typeof DEFAULTS {
 
   // M H D MON? * → monthly (only if D is a strict integer)
   if (isStrictInt(domF) && dowF === '*' && parsedMonths !== null) {
-    const dom = parseInt(domF, 10);
+    const dom = Number.parseInt(domF, 10);
     if (dom >= 1 && dom <= 31) {
       return { ...DEFAULTS, frequency: 'monthly', minute: min, hour: hr, dayOfMonth: dom, months: parsedMonths };
     }
@@ -824,6 +842,12 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
       .finally(() => { if (current) setLoadingAccounts(false); });
     return () => { current = false; };
   }, []);
+
+  const maxDay = maxDaysForMonths(months);
+
+  useEffect(() => {
+    if (dayOfMonth > maxDay) setDayOfMonth(maxDay);
+  }, [months, maxDay, dayOfMonth]);
 
   useEffect(() => {
     setCron(buildCron(frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months));
@@ -1021,7 +1045,7 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                   <div>
                     <label htmlFor="wf-dom" className="block text-xs text-muted-foreground mb-1">Day of month</label>
                     <select id="wf-dom" value={dayOfMonth} onChange={(e) => setDayOfMonth(Number(e.target.value))} className={inputClass}>
-                      {Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
+                      {Array.from({ length: maxDay }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
                     </select>
                   </div>
                   <div>
