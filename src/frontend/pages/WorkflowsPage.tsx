@@ -591,7 +591,7 @@ function submitLabel(busy: boolean, isEdit: boolean): string {
   return isEdit ? 'Save Changes' : 'Create Schedule';
 }
 
-type Frequency = 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly';
+type Frequency = 'interval' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
 const FREQUENCY_LABELS: Record<Frequency, string> = {
   interval: 'Every N minutes',
@@ -599,6 +599,7 @@ const FREQUENCY_LABELS: Record<Frequency, string> = {
   daily: 'Daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
+  custom: 'Custom (cron)',
 };
 
 const INTERVAL_OPTIONS = [5, 10, 15, 30] as const;
@@ -641,10 +642,10 @@ function maxDaysForMonths(selected: string[]): number {
 
 const TIMEZONES = [
   'UTC',
-  'US/Eastern',
-  'US/Central',
-  'US/Mountain',
-  'US/Pacific',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
   'Europe/London',
   'Europe/Berlin',
   'Asia/Kolkata',
@@ -653,7 +654,7 @@ const TIMEZONES = [
   'Australia/Sydney',
 ];
 
-function buildCron(freq: Frequency, minute: number, hour: number, daysOfWeek: string[], dayOfMonth: number, interval: number, months: string[]): string {
+function buildCron(freq: Frequency, minute: number, hour: number, daysOfWeek: string[], dayOfMonth: number, interval: number, months: string[]): string | null {
   const monField = months.length > 0 ? months.join(',') : '*';
   switch (freq) {
     case 'interval': return `*/${interval} * * * *`;
@@ -661,6 +662,7 @@ function buildCron(freq: Frequency, minute: number, hour: number, daysOfWeek: st
     case 'daily': return `${minute} ${hour} * * *`;
     case 'weekly': return `${minute} ${hour} * * ${daysOfWeek.join(',')}`;
     case 'monthly': return `${minute} ${hour} ${dayOfMonth} ${monField} *`;
+    case 'custom': return null;
   }
 }
 
@@ -705,37 +707,35 @@ function parseMonthField(monF: string): string[] | null {
   return result.length > 0 ? [...new Set(result)] : null;
 }
 
+const CUSTOM: typeof DEFAULTS = { ...DEFAULTS, frequency: 'custom' };
+
 function parseCron(cron: string): typeof DEFAULTS {
   const parts = cron.trim().split(/\s+/);
-  if (parts.length !== 5) return DEFAULTS;
+  if (parts.length !== 5) return CUSTOM;
 
   const [minF, hourF, domF, monF, dowF] = parts;
 
-  // */N * * * * → interval (only if N is a supported option)
   const intervalMatch = minF.match(/^\*\/(\d+)$/);
   if (intervalMatch && hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
     const n = Number.parseInt(intervalMatch[1], 10);
-    if (!INTERVAL_OPTIONS.includes(n as 5 | 10 | 15 | 30)) return DEFAULTS;
+    if (!INTERVAL_OPTIONS.includes(n as 5 | 10 | 15 | 30)) return CUSTOM;
     return { ...DEFAULTS, frequency: 'interval', interval: n };
   }
 
-  if (!isStrictInt(minF)) return DEFAULTS;
+  if (!isStrictInt(minF)) return CUSTOM;
   const min = Number.parseInt(minF, 10);
-  if (min < 0 || min > 59) return DEFAULTS;
+  if (min < 0 || min > 59) return CUSTOM;
 
-  // M * * * * → hourly
   if (hourF === '*' && domF === '*' && monF === '*' && dowF === '*') {
     return { ...DEFAULTS, frequency: 'hourly', minute: min };
   }
 
-  if (!isStrictInt(hourF)) return DEFAULTS;
+  if (!isStrictInt(hourF)) return CUSTOM;
   const hr = Number.parseInt(hourF, 10);
-  if (hr < 0 || hr > 23) return DEFAULTS;
+  if (hr < 0 || hr > 23) return CUSTOM;
 
-  // Parse month field → array of month numbers or empty for *
   const parsedMonths = parseMonthField(monF);
 
-  // M H * MON? DOW → weekly (only if every token expands successfully)
   if (domF === '*' && dowF !== '*' && monF === '*') {
     const tokens = dowF.split(',');
     const allDays: string[] = [];
@@ -748,10 +748,9 @@ function parseCron(cron: string): typeof DEFAULTS {
     if (valid && allDays.length > 0) {
       return { ...DEFAULTS, frequency: 'weekly', minute: min, hour: hr, daysOfWeek: [...new Set(allDays)] };
     }
-    return DEFAULTS;
+    return CUSTOM;
   }
 
-  // M H D MON? * → monthly (only if D is a strict integer)
   if (isStrictInt(domF) && dowF === '*' && parsedMonths !== null) {
     const dom = Number.parseInt(domF, 10);
     if (dom >= 1 && dom <= 31) {
@@ -759,12 +758,11 @@ function parseCron(cron: string): typeof DEFAULTS {
     }
   }
 
-  // M H * * * → daily
   if (domF === '*' && monF === '*' && dowF === '*') {
     return { ...DEFAULTS, frequency: 'daily', minute: min, hour: hr };
   }
 
-  return DEFAULTS;
+  return CUSTOM;
 }
 
 function CreateModal({ onClose, onCreated, editMode }: Readonly<{
@@ -843,7 +841,8 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
   }, [months, maxDay, dayOfMonth]);
 
   useEffect(() => {
-    setCron(buildCron(frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months));
+    const built = buildCron(frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months);
+    if (built !== null) setCron(built);
   }, [frequency, schedMinute, schedHour, daysOfWeek, dayOfMonth, schedInterval, months]);
 
   const buildNotificationConfig = (): NotificationConfig => {
@@ -969,11 +968,11 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
             </div>
 
             <div className="space-y-3">
-              <label htmlFor="wf-freq" className="block text-sm font-medium text-foreground">Schedule <span className="text-destructive">*</span></label>
+              <label htmlFor="wf-freq" className="block text-sm font-medium text-foreground">Frequency <span className="text-destructive">*</span></label>
 
               <div className="flex gap-2">
-                <select id="wf-freq" value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)} className={inputClass}>
-                  {(Object.keys(FREQUENCY_LABELS) as Frequency[]).map(f => (
+                <select id="wf-freq" value={frequency} onChange={(e) => setFrequency(e.target.value as Frequency)} disabled={frequency === 'custom'} className={cn(inputClass, frequency === 'custom' && 'opacity-50 cursor-not-allowed')}>
+                  {(Object.keys(FREQUENCY_LABELS) as Frequency[]).filter(f => f !== 'custom' || frequency === 'custom').map(f => (
                     <option key={f} value={f}>{FREQUENCY_LABELS[f]}</option>
                   ))}
                 </select>
@@ -1093,6 +1092,12 @@ function CreateModal({ onClose, onCreated, editMode }: Readonly<{
                     {months.length === 0 && <p className="text-[10px] text-muted-foreground mt-1">All months selected. Click a month to restrict.</p>}
                   </div>
                 </>
+              )}
+
+              {frequency === 'custom' && (
+                <p className="text-xs text-muted-foreground bg-secondary/40 rounded-md p-2">
+                  This schedule uses a cron expression that cannot be edited with the visual builder. To change the schedule, delete and recreate it.
+                </p>
               )}
 
               <div>

@@ -81,7 +81,7 @@ function fillRequired(dialog: HTMLElement, account = 'reports') {
   fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Summarize' } });
   // Select weekly frequency so cron becomes "0 9 * * MON"
-  const freqSelect = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+  const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
   fireEvent.change(freqSelect, { target: { value: 'weekly' } });
   fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: account } });
 }
@@ -506,8 +506,32 @@ describe('edit schedule', () => {
     await openEdit();
     const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
     await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
-    const freqSelect = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     expect(freqSelect.value).toBe(freq);
+  });
+
+  it('preserves an unrecognised cron on edit without changing it', async () => {
+    const save = deferred<void>();
+    vi.mocked(updateWorkflow).mockReturnValue(save.promise);
+    vi.mocked(getWorkflow).mockResolvedValue({ ...detail, cron: '0 */2 * * *' });
+    await openEdit();
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Schedule: report' });
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Service Account/ })).toHaveValue('reports'));
+
+    const freqSelect = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
+    expect(freqSelect.value).toBe('custom');
+    expect(freqSelect).toBeDisabled();
+    expect(within(dialog).getByText(/cannot be edited with the visual builder/)).toBeVisible();
+
+    fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Updated prompt' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(updateWorkflow).toHaveBeenCalledWith('report', expect.objectContaining({
+      cron: '0 */2 * * *',
+      prompt: 'Updated prompt',
+    }));
+    save.resolve();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
   it('reports a failed update with the default message', async () => {
@@ -766,10 +790,10 @@ describe('create schedule form', () => {
 
     fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'interval-job' } });
     fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Run check' } });
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'interval' } });
 
-    const intervalSelect = dialog.querySelector('#wf-interval') as HTMLSelectElement;
+    const intervalSelect = within(dialog).getByLabelText('Run every') as HTMLSelectElement;
     fireEvent.change(intervalSelect, { target: { value: '15' } });
 
     fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
@@ -790,7 +814,7 @@ describe('create schedule form', () => {
 
     fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'hourly-job' } });
     fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Hourly sync' } });
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'hourly' } });
 
     fireEvent.change(within(dialog).getByRole('combobox', { name: /Service Account/ }), { target: { value: 'reports' } });
@@ -806,7 +830,7 @@ describe('create schedule form', () => {
 
   it('toggles a day of week in the weekly form', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'weekly' } });
 
     const dowGroup = within(dialog).getByRole('group', { name: /Days of week/ });
@@ -825,10 +849,10 @@ describe('create schedule form', () => {
 
     fireEvent.change(within(dialog).getByLabelText(/Schedule Name/), { target: { value: 'monthly-report' } });
     fireEvent.change(within(dialog).getByLabelText(/Prompt/), { target: { value: 'Generate report' } });
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
-    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
     fireEvent.change(dom, { target: { value: '15' } });
 
     const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
@@ -851,13 +875,13 @@ describe('create schedule form', () => {
 
   it('caps the day-of-month dropdown to 29 when only February is selected', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
     const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
     fireEvent.click(within(monthGroup).getByRole('button', { name: 'Feb' }));
 
-    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
     const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
     expect(options.length).toBe(29);
     expect(options[options.length - 1]).toBe(29);
@@ -865,13 +889,13 @@ describe('create schedule form', () => {
 
   it('caps the day-of-month dropdown to 30 for a 30-day month', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
     const monthGroup = within(dialog).getByRole('group', { name: /Months/ });
     fireEvent.click(within(monthGroup).getByRole('button', { name: 'Apr' }));
 
-    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
     const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
     expect(options.length).toBe(30);
     expect(options[options.length - 1]).toBe(30);
@@ -879,17 +903,17 @@ describe('create schedule form', () => {
 
   it('shows all 31 days when no months are restricted', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
-    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
     const options = Array.from(dom.options).map(o => Number.parseInt(o.value, 10));
     expect(options.length).toBe(31);
   });
 
   it('uses a month preset and deselects a month chip', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
     // Click Quarterly preset
@@ -909,10 +933,10 @@ describe('create schedule form', () => {
 
   it('clamps the selected day when switching to a month with fewer days', async () => {
     const dialog = await openCreateForm();
-    const freq = dialog.querySelector('#wf-freq') as HTMLSelectElement;
+    const freq = within(dialog).getByLabelText(/Frequency/) as HTMLSelectElement;
     fireEvent.change(freq, { target: { value: 'monthly' } });
 
-    const dom = dialog.querySelector('#wf-dom') as HTMLSelectElement;
+    const dom = within(dialog).getByLabelText('Day of month') as HTMLSelectElement;
     fireEvent.change(dom, { target: { value: '31' } });
     expect(dom.value).toBe('31');
 
