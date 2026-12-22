@@ -90,6 +90,18 @@ describe('ServiceAccountForm', () => {
     expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled();
   });
 
+  it('focuses the username when creating an account', () => {
+    render(<ServiceAccountForm onSaved={onSaved} onCancel={onCancel} />);
+
+    expect(screen.getByLabelText('Service account username')).toHaveFocus();
+  });
+
+  it('focuses the password when rotating credentials', () => {
+    render(<ServiceAccountForm account="reports" onSaved={onSaved} onCancel={onCancel} />);
+
+    expect(screen.getByLabelText('Service account password')).toHaveFocus();
+  });
+
   it('calls onCancel', async () => {
     const user = userEvent.setup();
     render(<ServiceAccountForm onSaved={onSaved} onCancel={onCancel} />);

@@ -12,7 +12,9 @@ export function toolCallAppearance(toolCall: ToolCallAppearanceInput) {
   const { name, status } = toolCall;
   const isMcpAuth = /^mcp__.+_auth$/.test(name);
   const failed = status === 'error' || (isMcpAuth && status === 'cancelled');
-  const state = failed ? 'error' : isRunningToolCall(toolCall) ? 'running' : 'done';
+  let state: 'error' | 'running' | 'done' = 'done';
+  if (failed) state = 'error';
+  else if (isRunningToolCall(toolCall)) state = 'running';
   const authLabels = {
     running: 'MCP authentication',
     done: 'MCP connected',

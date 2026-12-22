@@ -36,6 +36,12 @@ import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 
+const TOOL_STATE_ICON: Record<ReturnType<typeof toolCallAppearance>["state"], ReactNode> = {
+  error: <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />,
+  done: <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />,
+  running: <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />,
+};
+
 function isUserQuestion(value: unknown): boolean {
   if (typeof value === 'string') {
     try {
@@ -926,13 +932,7 @@ export function AIMessageRenderer({
                         className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-muted/30 transition-colors"
                       >
                         <div className="flex items-center gap-2 text-xs min-w-0">
-                          {failed ? (
-                            <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />
-                          ) : state === 'done' ? (
-                            <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />
-                          ) : (
-                            <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />
-                          )}
+                          {TOOL_STATE_ICON[state]}
                           {isMcpAuth ? (
                             <span className="font-medium">{label}</span>
                           ) : (
