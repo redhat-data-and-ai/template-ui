@@ -73,6 +73,49 @@ describe('ChatMessagesView — thoughts', () => {
   });
 });
 
+describe('ChatMessagesView — MCP authentication labels', () => {
+  it.each([
+    ['pending', undefined, undefined, 'MCP authentication', 'animate-spin'],
+    ['successful', 'success', 'Successfully connected', 'MCP connected', 'text-emerald-500'],
+    ['failed', 'error', 'Connection failed', 'MCP authentication failed', 'text-red-500'],
+    ['cancelled', 'cancelled', '', 'MCP authentication failed', 'text-red-500'],
+  ])('renders the %s auth state in the transcript and live progress', (_state, status, content, label, iconClass) => {
+    const authName = 'mcp__jira_mcp_auth';
+    const regularName = 'jira_list_issues';
+    const message = {
+      type: 'ai',
+      id: 'ai-auth',
+      content: '',
+      tool_calls: [
+        { id: 'auth-call', name: authName, args: {}, status, content },
+        { id: 'regular-call', name: regularName, args: {} },
+      ],
+    } as unknown as Message;
+    const store = makeStore();
+
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [HUMAN_MESSAGE, message], isLoading: true })} />
+      </Provider>,
+    );
+
+    const transcript = screen.getByRole('article', { name: 'Message from assistant' });
+    const progress = screen.getByRole('status');
+    const authCard = within(transcript).getByRole('button', { name: `Expand tool call: ${label}` });
+    expect(within(authCard).getByText(label)).toBeInTheDocument();
+    expect(authCard.querySelector(`svg.${iconClass}`)).toBeInTheDocument();
+    expect(within(progress).getByText(label)).toBeInTheDocument();
+    expect(within(transcript).getByText(regularName)).toBeInTheDocument();
+    expect(within(progress).getByText(regularName)).toBeInTheDocument();
+    expect(screen.queryByText(authName)).not.toBeInTheDocument();
+
+    fireEvent.click(authCard);
+    expect(authCard).toHaveAttribute('aria-expanded', 'true');
+    expect(within(transcript).getByText(authName)).toBeInTheDocument();
+    expect(within(progress).queryByText(authName)).not.toBeInTheDocument();
+  });
+});
+
 describe('ChatMessagesView — errorMessage prop', () => {
   beforeEach(() => {
     vi.useFakeTimers();

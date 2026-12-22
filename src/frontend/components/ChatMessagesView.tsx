@@ -9,6 +9,7 @@ import { InputForm } from "./InputForm";
 import { McpStatusPanel } from "./McpStatusPanel";
 import { useState, ReactNode, useMemo, useEffect, useRef, Fragment, cloneElement, isValidElement } from "react";
 import { cn } from "../lib/utils";
+import { isRunningToolCall, toolCallAppearance } from "../lib/tool-call-appearance";
 import {
   Dropdown,
   DropdownItem,
@@ -34,10 +35,6 @@ import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButt
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
-
-function isRunningToolCall(toolCall: { content?: unknown }): boolean {
-  return toolCall.content == null;
-}
 
 function isUserQuestion(value: unknown): boolean {
   if (typeof value === 'string') {
@@ -513,13 +510,9 @@ function CurrentTurnStatus({ messages }: { messages: Message[] }) {
   for (const message of turn) {
     if (message.type !== 'ai') continue;
     visibleToolCalls(message).forEach((toolCall, index) => {
-      const running = toolCall.content == null;
+      const { label, state } = toolCallAppearance(toolCall);
       const key = toolCall.id ?? `${message.id ?? 'tool'}-${index}`;
-      stepsByKey.set(key, {
-        key,
-        label: toolCall.name,
-        status: toolCall.status === 'error' ? 'error' : running ? 'running' : 'done',
-      });
+      stepsByKey.set(key, { key, label, status: state });
     });
   }
   const steps = [...stepsByKey.values()];
@@ -910,7 +903,8 @@ export function AIMessageRenderer({
                   // Keep an opened app alive when the user collapses its card.
                   const keepToolBodyMounted = isExpanded ||
                     (!needsApproval && hasMcpApp && openedItems.has(itemId));
-                  const failed = toolCall.status === 'error';
+                  const { isMcpAuth, label, state } = toolCallAppearance(toolCall);
+                  const failed = state === 'error';
                   const queryHint = toolQueryHint(toolCall);
 
                   return (
@@ -928,18 +922,22 @@ export function AIMessageRenderer({
                         onClick={() => toggleExpand(itemId)}
                         aria-expanded={isExpanded}
                         aria-controls={`tool-body-${itemId}`}
-                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} tool call: ${toolCall.name}`}
+                        aria-label={`${isExpanded ? 'Collapse' : 'Expand'} tool call: ${label}`}
                         className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-muted/30 transition-colors"
                       >
                         <div className="flex items-center gap-2 text-xs min-w-0">
                           {failed ? (
                             <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />
-                          ) : toolCall.content != null ? (
+                          ) : state === 'done' ? (
                             <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />
                           ) : (
                             <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />
                           )}
-                          <code className="font-mono text-[11px] bg-muted/50 px-1 py-0.5 rounded">{toolCall.name}</code>
+                          {isMcpAuth ? (
+                            <span className="font-medium">{label}</span>
+                          ) : (
+                            <code className="font-mono text-[11px] bg-muted/50 px-1 py-0.5 rounded">{label}</code>
+                          )}
                           {queryHint && (
                             <span className="text-muted-foreground/50 text-[11px] truncate">&quot;{queryHint}&quot;</span>
                           )}
@@ -964,6 +962,9 @@ export function AIMessageRenderer({
                           <div className="px-3 pb-2 max-h-72 overflow-y-auto">
                             {isExpanded && (
                               <>
+                                {isMcpAuth && (
+                                  <div className="text-xs text-muted-foreground mt-2">Tool name <code>{toolCall.name}</code></div>
+                                )}
                                 <div className="text-[10px] font-medium text-muted-foreground/50 mb-1 mt-2 uppercase tracking-wider">Arguments</div>
                                 <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono">
                                   {JSON.stringify(toolCall.args, null, 2)}
