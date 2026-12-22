@@ -727,6 +727,89 @@ describe("McpAppHost", () => {
     click.mockRestore();
   });
 
+  it("limits lineage apps to the scoped read and never shares the scope with the iframe", async () => {
+    const name = 'traverse_lineage_tool';
+    const app = {...sampleApp, toolName: name, lineageScope: 'private-scope'};
+    renderWithStore(<McpAppHost toolName={name} mcpApp={app} />);
+    await waitFor(() => expect(appRendererSpy).toHaveBeenCalled());
+    const props = appRendererSpy.mock.calls[0][0];
+    expect(JSON.stringify(props)).not.toContain('private-scope');
+    expect(props.hostCapabilities.message).toBeUndefined();
+    expect(props.hostCapabilities.sandbox.permissions).toBeUndefined();
+    expect(props.onMessage).toBeUndefined();
+    expect(props.onListResources).toBeUndefined();
+    expect(props.onLoggingMessage).toBeUndefined();
+    await expect(props.onReadResource({uri: 'ui://another/resource'})).rejects.toThrow();
+    await expect(props.onCallTool({name: "search"})).rejects.toThrow();
+    for (const method of ["ui/update-model-context", "ui/download-file", "tools/list"]) {
+      await expect(props.onFallbackRequest({method})).rejects.toThrow();
+    }
+    expect(callMcpAppToolMock).not.toHaveBeenCalled();
+    callMcpAppToolMock.mockResolvedValueOnce({content: []});
+    await props.onCallTool({name, arguments: {guids: ["a"]}});
+    expect(callMcpAppToolMock).toHaveBeenCalledWith(app.server, name, {guids: ["a"]}, "private-scope");
+  });
+
+  it("fills only missing required lineage context when a widget changes direction", async () => {
+    const name = "traverse_lineage_tool";
+    const original = {
+      guids: ["a"], direction: "DOWNSTREAM", rationale: "Read consumers", objective: "Follow dependencies",
+      outcome_id: "orders", user_query: "Private question", model_name: "optional",
+    };
+    const app = { ...sampleApp, toolName: name, lineageScope: "private-scope", arguments: original };
+    const required = ["direction", "rationale", "objective", "outcome_id"];
+    const properties = Object.fromEntries(Object.keys(original).map(key => [
+      key, key === "guids" ? { type: "array", items: { type: "string" } } : { type: "string" },
+    ]));
+    listMcpAppToolsMock.mockResolvedValueOnce({
+      tools: [{ name, inputSchema: { type: "object", properties, required } }],
+    });
+    callMcpAppToolMock.mockResolvedValueOnce({ content: [] });
+    renderWithStore(<McpAppHost toolName={name} mcpApp={app} />);
+    const latest = () => appRendererSpy.mock.calls.at(-1)?.[0];
+    await waitFor(() => expect(latest()?.hostContext.toolInfo.tool.inputSchema.required).toEqual(required));
+    const args = { guids: ["b"], direction: "UPSTREAM", rationale: "Read sources" };
+    await latest().onCallTool({ name, arguments: Object.freeze(args) });
+    expect(callMcpAppToolMock).toHaveBeenCalledWith(app.server, name, {
+      ...args, objective: original.objective, outcome_id: original.outcome_id,
+    }, "private-scope");
+  });
+
+  it("does not remount a refused lineage view as a generic app", () => {
+    const name = 'traverse_lineage_tool';
+    renderWithStore(<McpAppHostFromToolCall toolName={name}
+      mcpAppRaw={{ ...sampleApp, toolName: name, visibility: ['app'] }} />);
+    expect(screen.queryByTestId("mcp-app-host")).toBeNull();
+    expect(readMcpAppResourceMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts display requests only from this focused proxy and replies once to its exact origin", async () => {
+    const changeMode = vi.fn(() => "fullscreen" as const);
+    renderWithStore(<McpAppHost toolName="show_chart" mcpApp={sampleApp} display={{mode: "inline", changeMode}} />);
+    const frame = await screen.findByTitle("mcp-app-sandbox") as HTMLIFrameElement;
+    const origin = window.location.origin;
+    const source = frame.contentWindow!;
+    const reply = vi.spyOn(source, "postMessage").mockImplementation(() => undefined);
+    const request = (sender: Window, senderOrigin: string) => window.dispatchEvent(new MessageEvent("message", {
+      source: sender, origin: senderOrigin,
+      data: { jsonrpc: "2.0", id: 17, method: "ui/request-display-mode", params: { mode: "fullscreen" } },
+    }));
+    request(source, origin);
+    expect(changeMode).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 17, result: { mode: "inline" } }, origin);
+    reply.mockClear();
+    frame.focus();
+    request(window, origin);
+    request(source, "https://other.example");
+    expect(changeMode).not.toHaveBeenCalled();
+    expect(reply).not.toHaveBeenCalled();
+    request(source, origin);
+    expect(changeMode).toHaveBeenCalledWith("fullscreen");
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(reply).toHaveBeenCalledWith({ jsonrpc: "2.0", id: 17, result: { mode: "fullscreen" } }, origin);
+    reply.mockRestore();
+  });
+
   it("onFallbackRequest echoes inline for ui/request-display-mode", async () => {
     renderWithStore(<McpAppHost toolName="show_chart" mcpApp={sampleApp} />);
 

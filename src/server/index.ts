@@ -78,7 +78,7 @@ async function start() {
     console.warn(`[Server] Config hot reload disabled`);
   }
 
-  fastify.listen({ port, host: "0.0.0.0" }, function (err: Error | null) {
+  fastify.listen({ port, host: process.env.UI_BIND_HOST || "0.0.0.0" }, function (err: Error | null) {
     if (err) {
       console.error(err);
       process.exit(1);

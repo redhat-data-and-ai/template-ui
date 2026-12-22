@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Synthetic lineage app</title>
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.4 system-ui, sans-serif; }
+    body { margin: 0; padding: 24px; background: light-dark(#f4f8fc, #18202e); }
+    section, footer { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    h2 { margin: 6px 0 16px; }
+    strong, span, button { border-radius: 8px; padding: 10px 16px; }
+    strong { color: white; background: #245ec7; }
+    span { background: light-dark(white, #293853); border: 1px solid #7990af; }
+    footer { margin-top: 24px; }
+    button { cursor: pointer; background: transparent; color: inherit; border: 1px solid #7990af; }
+    button:hover { background: #548eff30; }
+  </style>
+</head>
+<body>
+  <small>Interactive MCP App · Synthetic data</small>
+  <h2>Order lineage</h2>
+  <section aria-live="polite"></section>
+  <footer>
+    <button id="trace" disabled>Trace sources</button>
+    <button id="expand" disabled>View fullscreen</button>
+    <output></output>
+  </footer>
+  <script>
+    const trace = document.querySelector('#trace');
+    const expand = document.querySelector('#expand');
+    const output = document.querySelector('output');
+    const graph = document.querySelector('section');
+    const send = message => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+    const request = (id, method, params) => send({ id, method, params });
+    const notify = (method, params = {}) => send({ method, params });
+
+    function render({ nodes, roots, direction }) {
+      graph.replaceChildren();
+      for (const node of nodes) {
+        const root = roots.includes(node.guid);
+        const badge = document.createElement(root ? 'strong' : 'span');
+        badge.textContent = node.name;
+        if (root) graph.prepend(badge);
+        else graph.append(badge);
+      }
+      const upstream = direction === 'UPSTREAM';
+      graph.firstElementChild.after(upstream ? '←' : '→');
+      trace.textContent = upstream ? 'Trace consumers' : 'Trace sources';
+      trace.onclick = () => request(2, 'tools/call', {
+        name: 'traverse_lineage_tool',
+        arguments: { guids: roots, direction: upstream ? 'DOWNSTREAM' : 'UPSTREAM' },
+      });
+      trace.disabled = expand.disabled = false;
+      notify('ui/notifications/size-changed', { height: document.body.offsetHeight });
+    }
+
+    expand.onclick = () => request(3, 'ui/request-display-mode', { mode: 'fullscreen' });
+    window.addEventListener('message', ({ source, data }) => {
+      if (source !== parent || data?.jsonrpc !== '2.0') return;
+      if (JSON.stringify(data).includes('test-read-scope')) document.body.dataset.scopeLeaked = 'true';
+      if (data.error) output.textContent = data.error.message;
+      else if (data.method === 'ui/resource-teardown') send({ id: data.id, result: {} });
+      else if (data.method === 'ui/notifications/tool-result') render(data.params.structuredContent);
+      else if (data.id === 1 && data.result) notify('ui/notifications/initialized');
+      else if (data.id === 2 && data.result) render(data.result.structuredContent);
+      else if (data.id === 3 && data.result) output.textContent = data.result.mode;
+    });
+    request(1, 'ui/initialize', {
+      appInfo: { name: 'Synthetic catalog', version: '1.0.0' },
+      appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+      protocolVersion: '2026-01-26',
+    });
+  </script>
+</body>
+</html>

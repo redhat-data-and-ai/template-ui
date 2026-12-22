@@ -11,6 +11,7 @@ import { buildSessionStore, connectRedis } from "./utils/redis.js";
 import tracePlugin from "./plugins/trace.plugin.js";
 import { getSettings } from "./utils/settings.js";
 import { watchConfig } from "./utils/configWatcher.js";
+import { appOrigin } from "./utils/mcp-apps-csp.js";
 
 interface LoggerConfig {
   development: {
@@ -87,6 +88,7 @@ export class ProbeAwareLogController extends LogController {
 
 export async function setupServer(): Promise<FastifyInstance> {
   const cfg = getSettings();
+  const sandboxOrigin = appOrigin(process.env.MCP_APPS_SANDBOX_ORIGIN);
 
   const envToLogger: LoggerConfig = {
     development: {
@@ -169,7 +171,7 @@ export async function setupServer(): Promise<FastifyInstance> {
           connectSrc: connectSrc,
           fontSrc: csp.font_src,
           objectSrc: csp.object_src,
-          frameSrc: csp.frame_src ?? ["'self'"],
+          frameSrc: [...(csp.frame_src ?? ["'self'"]), ...(sandboxOrigin ? [sandboxOrigin] : [])],
           frameAncestors: csp.frame_ancestors,
         },
       },

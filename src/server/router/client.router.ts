@@ -6,6 +6,7 @@ import authCheckPlugin from "../plugins/auth-check.plugin.js";
 import { getAgentName, getSettings } from "../utils/settings.js";
 import { toClientUserData } from "../utils/session-identity.js";
 import {
+  appOrigin,
   buildSandboxCspHeader,
   parseCspQueryParam,
   SANDBOX_JS_CSP,
@@ -151,6 +152,7 @@ async function routes(fastify: FastifyInstance) {
     const appData = {
       apiUrl: basePath ? `${basePath}/api/proxy/agent` : "",
       basePath: basePath || "/",
+      mcpSandboxOrigin: appOrigin(process.env.MCP_APPS_SANDBOX_ORIGIN),
       refreshableToken: "",
       agentName,
       branding: cfg.branding,

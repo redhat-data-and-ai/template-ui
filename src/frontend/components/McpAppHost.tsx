@@ -38,6 +38,8 @@ import {
 import type { RootState } from "../redux/store";
 import { selectTheme } from "../redux/slices/userSettings";
 import { useChatActions } from "../contexts/ChatActionsContext";
+import { isLineageTool } from "../services/lineage";
+import { ViewerFrame, type ViewerDisplay } from "./ViewerFrame";
 
 export interface McpAppHostProps {
   mcpApp: McpAppDescriptor;
@@ -49,6 +51,8 @@ export interface McpAppHostProps {
    */
   toolCancelled?: boolean;
   className?: string;
+  display?: ViewerDisplay;
+  onUnavailable?: () => void;
 }
 
 /** Stable host identity — AppRenderer recreates AppBridge if this object identity changes. */
@@ -254,6 +258,8 @@ export function McpAppHost({
   toolName,
   toolCancelled = false,
   className,
+  display,
+  onUnavailable,
 }: McpAppHostProps) {
   const theme = useSelector(selectTheme);
   const chatActions = useChatActions();
@@ -269,6 +275,31 @@ export function McpAppHost({
   >();
   const [resourceHtml, setResourceHtml] = useState<string | undefined>();
   const [cspReady, setCspReady] = useState(false);
+  // Capabilities must follow the originating tool, including history replay.
+  const restricted = isLineageTool(mcpApp.toolName || toolName);
+  const fullscreen = display?.mode === "fullscreen";
+  const changeMode = display?.changeMode;
+
+  // The SDK wrapper has no onInitialized prop. Observe the handshake only
+  // from this host's proxy. An unresponsive widget can still show its graph.
+  useEffect(() => {
+    if (!onUnavailable) return;
+    if (error) {
+      onUnavailable();
+      return;
+    }
+    const timer = window.setTimeout(onUnavailable, 15000);
+    const received = (event: MessageEvent) => {
+      if (event.source !== rootRef.current?.querySelector("iframe")?.contentWindow ||
+          event.origin !== window.APP_DATA?.mcpSandboxOrigin) return;
+      if (event.data?.method === "ui/notifications/initialized") window.clearTimeout(timer);
+    };
+    window.addEventListener("message", received);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", received);
+    };
+  }, [error, onUnavailable, mcpApp.resourceUri, mcpApp.server]);
 
   const finishTeardown = useCallback(async () => {
     if (tornDownRef.current) return;
@@ -334,7 +365,7 @@ export function McpAppHost({
         }
         if (!cancelled) {
           setResourceCsp(csp);
-          setResourcePermissions(permissions);
+          setResourcePermissions(restricted ? undefined : permissions);
           setResourceHtml(extractMcpAppHtmlFromResourceRead(data) ?? undefined);
           setCspReady(true);
         }
@@ -354,7 +385,7 @@ export function McpAppHost({
       cancelled = true;
       abort.abort();
     };
-  }, [mcpApp.server, mcpApp.resourceUri]);
+  }, [mcpApp.server, mcpApp.resourceUri, restricted]);
 
   // View sends ui/notifications/request-teardown (notification). AppRenderer does not
   // expose a prop for it; accept when the message originates from our sandbox iframe.
@@ -398,7 +429,40 @@ export function McpAppHost({
     [resourceCsp, resourcePermissions],
   );
 
+  // AppRenderer 7.1's bridge answers ui/request-display-mode with the current
+  // mode before onFallbackRequest runs, and exposes no setter for that handler.
+  // Handle only this request from our own proxy before the SDK receives it.
+  useEffect(() => {
+    if (!changeMode) return;
+    const origin = sandbox.url.origin;
+    const handleDisplayRequest = (event: MessageEvent) => {
+      const message = event.data;
+      if (event.origin !== origin || message?.method !== "ui/request-display-mode" ||
+          message.jsonrpc !== "2.0" || (typeof message.id !== "string" && !Number.isSafeInteger(message.id))) return;
+      const frame = rootRef.current?.querySelector("iframe");
+      const source = frame?.contentWindow;
+      if (!source || event.source !== source) return;
+      // Avoid the SDK sending a second, conflicting response to the same id.
+      event.stopImmediatePropagation();
+      const requested = message.params?.mode;
+      // An app in the background must not take over a different conversation.
+      const mode = requested === "fullscreen" && document.activeElement !== frame
+        ? (fullscreen ? "fullscreen" : "inline")
+        : changeMode(requested);
+      source.postMessage({ jsonrpc: "2.0", id: message.id, result: { mode } }, origin);
+    };
+    window.addEventListener("message", handleDisplayRequest, true);
+    return () => window.removeEventListener("message", handleDisplayRequest, true);
+  }, [changeMode, fullscreen, sandbox.url.origin]);
+
   const hostCapabilities = useMemo(() => {
+    if (restricted) {
+      return {
+        openLinks: {},
+        ...(mcpApp.lineageScope ? {serverTools: {}} : {}),
+        ...(resourceCsp ? {sandbox: {csp: resourceCsp}} : {}),
+      };
+    }
     if (!resourceCsp && !resourcePermissions) {
       return BASE_HOST_CAPABILITIES;
     }
@@ -409,7 +473,7 @@ export function McpAppHost({
         ...(resourcePermissions ? { permissions: resourcePermissions } : {}),
       },
     };
-  }, [resourceCsp, resourcePermissions]);
+  }, [resourceCsp, resourcePermissions, restricted, mcpApp.lineageScope]);
 
   const resolvedToolName = mcpApp.toolName || toolName;
   // AppFrame only sends tool-result when toolResult is truthy; omit fakes when cancelled/missing.
@@ -464,9 +528,8 @@ export function McpAppHost({
     return {
       theme: theme === "light" ? ("light" as const) : ("dark" as const),
       platform: "web" as const,
-      displayMode: "inline" as const,
-      // Only advertise modes we actually implement (no fullscreen / PiP yet).
-      availableDisplayModes: ["inline" as const],
+      displayMode: fullscreen ? "fullscreen" as const : "inline" as const,
+      availableDisplayModes: changeMode ? ["inline" as const, "fullscreen" as const] : ["inline" as const],
       // Flexible axes so Views can drive size via size-changed (SEP MUST).
       containerDimensions: {
         maxWidth,
@@ -482,10 +545,13 @@ export function McpAppHost({
         },
       },
     };
-  }, [theme, maxWidth, resolvedToolName, inputSchema]);
+  }, [theme, maxWidth, resolvedToolName, inputSchema, fullscreen, changeMode]);
 
   const onReadResource = useCallback(
     async (params: { uri: string }): Promise<ReadResourceResult> => {
+      if (restricted && params.uri !== mcpApp.resourceUri) {
+        throw new McpError(ErrorCode.InvalidRequest, "This resource is outside the lineage view");
+      }
       const data = await readMcpAppResource(mcpApp.server, params.uri);
       // Fail closed for ui:// so AppRenderer retry cannot bypass HTML/MIME checks.
       if (typeof params.uri === "string" && params.uri.startsWith("ui://")) {
@@ -498,7 +564,7 @@ export function McpAppHost({
         contents: (data.contents ?? []) as ReadResourceResult["contents"],
       };
     },
-    [mcpApp.server],
+    [mcpApp.server, restricted, mcpApp.resourceUri],
   );
 
   const onListResources = useCallback(
@@ -530,10 +596,27 @@ export function McpAppHost({
       name: string;
       arguments?: Record<string, unknown>;
     }): Promise<CallToolResult> => {
+      if (restricted && (!mcpApp.lineageScope || params.name !== resolvedToolName ||
+          (mcpApp.visibility && !mcpApp.visibility.includes("app")))) {
+        throw new McpError(ErrorCode.InvalidRequest, "Only the originating lineage read is allowed");
+      }
+      const args = { ...params.arguments };
+      if (restricted) {
+        // Some widgets send only a GUID and direction. Carry over required
+        // audit fields from this traversal, never the prompt or other inputs.
+        for (const key of ["rationale", "objective", "outcome_id"]) {
+          const value = mcpApp.arguments?.[key];
+          if (args[key] === undefined && typeof value === "string" &&
+              inputSchema.required?.includes(key) && inputSchema.properties?.[key]) {
+            args[key] = value;
+          }
+        }
+      }
       const data = await callMcpAppTool(
         mcpApp.server,
         params.name,
-        params.arguments ?? {},
+        args,
+        ...(mcpApp.lineageScope ? [mcpApp.lineageScope] : []),
       );
       return (
         toCallToolResult({
@@ -544,7 +627,7 @@ export function McpAppHost({
         }) ?? { content: [], isError: Boolean(data.isError) }
       );
     },
-    [mcpApp.server],
+    [mcpApp.server, mcpApp.lineageScope, mcpApp.visibility, mcpApp.arguments, inputSchema, restricted, resolvedToolName],
   );
 
   const onOpenLink = useCallback(async (params: { url: string }) => {
@@ -629,6 +712,9 @@ export function McpAppHost({
 
   const onFallbackRequest = useCallback(
     async (request: JSONRPCRequest) => {
+      if (restricted && request.method !== "ui/request-display-mode") {
+        throw new McpError(ErrorCode.MethodNotFound, "Unavailable in a lineage view");
+      }
       if (request.method === "ui/update-model-context") {
         if (!chatActions) {
           console.warn(
@@ -701,9 +787,8 @@ export function McpAppHost({
         return {};
       }
 
-      // Only inline is implemented; still answer so Views do not get MethodNotFound.
       if (request.method === "ui/request-display-mode") {
-        return { mode: "inline" as const };
+        return { mode: changeMode?.(request.params?.mode) ?? "inline" };
       }
 
       if (request.method === "tools/list") {
@@ -719,7 +804,7 @@ export function McpAppHost({
 
       throw new McpError(ErrorCode.MethodNotFound, `No handler for method: ${request.method}`);
     },
-    [chatActions, mcpApp.server],
+    [chatActions, mcpApp.server, changeMode, restricted],
   );
 
   return (
@@ -746,10 +831,10 @@ export function McpAppHost({
           style={{
             width: "100%",
             maxWidth,
-            height,
+            height: fullscreen ? "100%" : height,
             minHeight: 120,
           }}
-          className="overflow-hidden"
+          className={fullscreen ? "overflow-hidden [&_iframe]:!h-full" : "overflow-hidden"}
         >
           <AppRenderer
             ref={appRef}
@@ -764,12 +849,12 @@ export function McpAppHost({
             hostInfo={HOST_INFO}
             hostCapabilities={hostCapabilities}
             onReadResource={onReadResource}
-            onListResources={onListResources}
-            onListResourceTemplates={onListResourceTemplates}
+            onListResources={restricted ? undefined : onListResources}
+            onListResourceTemplates={restricted ? undefined : onListResourceTemplates}
             onCallTool={onCallTool}
             onOpenLink={onOpenLink}
-            onMessage={onMessage}
-            onLoggingMessage={onLoggingMessage}
+            onMessage={restricted ? undefined : onMessage}
+            onLoggingMessage={restricted ? undefined : onLoggingMessage}
             onFallbackRequest={onFallbackRequest}
             onSizeChanged={onSizeChanged}
             onError={onError}
@@ -799,13 +884,18 @@ export function McpAppHostFromToolCall({
   const features = useSelector((state: RootState) => state.config.features);
   const enabled = features?.mcp_apps_enabled === true;
   const mcpApp = enabled ? parseMcpApp(mcpAppRaw) : null;
-  if (!mcpApp) return null;
+  // Invalid, denied or incomplete lineage descriptors must never fall back
+  // to a generic app with broader capabilities or a same-origin sandbox.
+  if (!mcpApp || isLineageTool(mcpApp.toolName || toolName)) return null;
   return (
-    <McpAppHost
-      mcpApp={mcpApp}
-      toolName={toolName}
-      toolCancelled={toolCancelled}
-      className={className}
-    />
+    <ViewerFrame title={mcpApp.server}>
+      {display => <McpAppHost
+        mcpApp={mcpApp}
+        toolName={toolName}
+        toolCancelled={toolCancelled}
+        className={display.mode === "fullscreen" ? "h-full" : className}
+        display={display}
+      />}
+    </ViewerFrame>
   );
 }

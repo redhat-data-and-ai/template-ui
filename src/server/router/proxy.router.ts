@@ -950,13 +950,17 @@ async function proxyRoutes(fastify: FastifyInstance) {
 
   fastify.post<{
     Params: { mcpName: string };
-    Body: { name?: string; arguments?: Record<string, unknown> };
+    Body: { name?: string; arguments?: Record<string, unknown>; lineageScope?: string };
   }>('/proxy/agent/mcp/:mcpName/tools/call', async (request, reply) => {
     const toolName = request.body?.name;
     if (typeof toolName !== 'string' || !toolName.trim()) {
       return reply.status(400).send({ error: 'tool name is required' });
     }
     const args = request.body?.arguments;
+    const lineageScope = request.body?.lineageScope;
+    if (lineageScope !== undefined && (typeof lineageScope !== 'string' || !lineageScope.trim())) {
+      return reply.status(400).send({ error: 'invalid lineage scope' });
+    }
     if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
       return reply.status(400).send({
         error: 'arguments must be a JSON object when provided',
@@ -965,7 +969,7 @@ async function proxyRoutes(fastify: FastifyInstance) {
     const mcpName = encodeURIComponent(request.params.mcpName);
     return forwardJsonToAgent(request, reply, `mcp/${mcpName}/tools/call`, {
       method: 'POST',
-      body: { name: toolName, arguments: args ?? {} },
+      body: { name: toolName, arguments: args ?? {}, ...(lineageScope ? { lineageScope } : {}) },
     });
   });
 

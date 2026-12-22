@@ -177,9 +177,10 @@ export async function callMcpAppTool(
   mcpName: string,
   name: string,
   args: Record<string, unknown> = {},
+  lineageScope?: string,
 ): Promise<McpAppsCallToolResult> {
   return postMcpAppsJson(
     mcpName, 'tools/call',
-    { name, arguments: args },
+    { name, arguments: args, ...(lineageScope ? { lineageScope } : {}) },
   );
 }

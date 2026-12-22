@@ -18,7 +18,12 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
+  webServer: [{
+    command: 'node dist/server/sandbox.js',
+    url: 'http://127.0.0.1:18081/sandbox_proxy.js',
+    reuseExistingServer: !process.env.CI,
+    env: { MCP_APPS_HOST_ORIGIN: 'http://localhost:18080' },
+  }, {
     // Bypasses --env-file=.env (not needed in CI) by invoking the compiled server directly.
     command: 'node dist/server/index.js',
     url: 'http://localhost:18080',
@@ -26,11 +31,13 @@ export default defineConfig({
     timeout: 30_000,
     env: {
       PORT: '18080',
+      UI_BIND_HOST: '127.0.0.1',
+      MCP_APPS_SANDBOX_ORIGIN: 'http://127.0.0.1:18081',
       AUTH_ENABLED: 'false',
       ENVIRONMENT: 'test',
       SECURITY_RATE_LIMIT_MAX: '10000',
-      AGENT_HOST: 'http://localhost:19999',
+      AGENT_HOST: 'http://127.0.0.1:19999',
       COOKIE_SIGN: 'playwright-test-secret-32-chars-min-length',
     },
-  },
+  }],
 });

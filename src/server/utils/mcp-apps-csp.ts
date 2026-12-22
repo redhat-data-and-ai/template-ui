@@ -60,7 +60,20 @@ function joinSources(...parts: Array<string | undefined>): string {
  * When CSP is present: start from the same deny-by-default base and append
  * only declared domain lists (MUST NOT allow undeclared origins).
  */
-export function buildSandboxCspHeader(csp?: McpAppsResourceCsp | null): string {
+/** Only operator configuration can set the sandbox or embedding origin. */
+export function appOrigin(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const url = new URL(raw);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !(loopback && url.protocol === "http:"))
+    || url.origin !== raw.replace(/\/$/, "") || url.hostname.includes("*")) {
+    throw new Error("MCP Apps requires an exact HTTPS origin or loopback HTTP origin");
+  }
+  return url.origin;
+}
+
+export function buildSandboxCspHeader(csp?: McpAppsResourceCsp | null, hostOrigin?: string): string {
+  const ancestors = `frame-ancestors ${appOrigin(hostOrigin) ?? "'self'"}`;
   const resourceDomains = sanitizeCspDomains(csp?.resourceDomains).join(" ");
   const connectDomains = sanitizeCspDomains(csp?.connectDomains).join(" ");
   const frameDomains = sanitizeCspDomains(csp?.frameDomains).join(" ");
@@ -83,7 +96,7 @@ export function buildSandboxCspHeader(csp?: McpAppsResourceCsp | null): string {
       "frame-src 'none'",
       "object-src 'none'",
       "base-uri 'self'",
-      "frame-ancestors 'self'",
+      ancestors,
     ].join("; ");
   }
 
@@ -98,7 +111,7 @@ export function buildSandboxCspHeader(csp?: McpAppsResourceCsp | null): string {
     frameDomains ? `frame-src ${frameDomains}` : "frame-src 'none'",
     "object-src 'none'",
     baseUriDomains ? `base-uri ${baseUriDomains}` : "base-uri 'self'",
-    "frame-ancestors 'self'",
+    ancestors,
   ];
 
   return directives.join("; ");

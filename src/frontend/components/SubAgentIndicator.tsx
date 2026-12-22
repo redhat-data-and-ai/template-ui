@@ -12,6 +12,8 @@ import {
 import { Bot, CheckCircle, ChevronDown, ChevronRight, Loader2, AlertCircle } from 'lucide-react';
 import type { ToolCallWithContent } from '../types/deep-agent';
 import { extractSubAgentName, extractDelegationText } from '../types/deep-agent';
+import { delegatedLineage } from '../services/lineage';
+import { LineageViewer } from './LineageViewer';
 
 interface SubAgentIndicatorProps {
   readonly toolCall: ToolCallWithContent;
@@ -29,8 +31,9 @@ function hasContent(toolCall: ToolCallWithContent): boolean {
   return true;
 }
 
-function deriveStatus(toolCall: ToolCallWithContent): VisualStatus {
-  if (!hasContent(toolCall)) return 'delegating';
+function deriveStatus(toolCall: ToolCallWithContent, hasLineage: boolean): VisualStatus {
+  if (toolCall.status === 'error') return 'error';
+  if (!hasContent(toolCall)) return hasLineage ? 'complete' : 'delegating';
   if (typeof toolCall.content === 'string' && toolCall.content.startsWith('Error')) return 'error';
   return 'complete';
 }
@@ -53,7 +56,8 @@ export function SubAgentIndicator({ toolCall, messageId, index, approval, questi
   useEffect(() => { if (question) setExpanded(true); }, [question]);
   const name = extractSubAgentName(toolCall);
   const delegationText = extractDelegationText(toolCall);
-  const status = deriveStatus(toolCall);
+  const views = delegatedLineage(toolCall.artifact);
+  const status = deriveStatus(toolCall, views.length > 0);
   const config = STATUS_CONFIG[status];
   const StatusIcon = config.icon;
 
@@ -105,6 +109,11 @@ export function SubAgentIndicator({ toolCall, messageId, index, approval, questi
               </span>
             </div>
           </CardHeader>
+
+          {status === 'complete' && !needsApproval && approval?.decision?.type !== 'reject' &&
+            views.map(item => (
+              <LineageViewer key={item.toolCallId} descriptor={item} />
+            ))}
 
           {expanded && (
             <CardBody

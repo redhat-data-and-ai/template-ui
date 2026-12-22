@@ -29,11 +29,23 @@ import { isSubAgentToolCall, detectArtifactKind } from "../types/deep-agent";
 import { SubAgentIndicator } from "./SubAgentIndicator";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { McpAppHostFromToolCall } from "./McpAppHost";
+import { LineageViewer } from "./LineageViewer";
+import { directLineage } from "../services/lineage";
 import { TodoStrip } from "./TodoStrip";
 import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButtons";
 import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
+
+function ToolDetails({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+  if (!collapsed) return <>{children}</>;
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs text-muted-foreground pt-2">Tool details</summary>
+      {children}
+    </details>
+  );
+}
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -579,6 +591,7 @@ export interface TurnToolCall {
   content?: unknown;
   status?: string;
   mcpApp?: unknown;
+  artifact?: unknown;
 }
 
 export type TurnThoughtItem =
@@ -771,8 +784,9 @@ export function AIMessageRenderer({
             if (isSubAgentToolCall(call) || call.name === 'write_todos') return;
             const key = toolCardId(messageId, segmentIndex, itemIndex, toolIndex, call.id);
             if (call.id && approvalBindings?.has(call.id) && !userCollapsed.current.has(key)) next.add(key);
-            if (parseMcpApp(call.mcpApp)) {
-              if (autoOpenMcpApps && !userCollapsed.current.has(key)) next.add(key);
+            const lineage = directLineage(call);
+            if (lineage || parseMcpApp(call.mcpApp)) {
+              if ((lineage || autoOpenMcpApps) && !userCollapsed.current.has(key)) next.add(key);
             } else if (call.content != null && !userExpanded.current.has(key)) {
               next.delete(key);
             }
@@ -905,8 +919,11 @@ export function AIMessageRenderer({
                   const isExpanded = expandedItems.has(itemId);
                   const approval = toolCall.id ? approvalBindings?.get(toolCall.id) : undefined;
                   const needsApproval = Boolean(approval && !approval.decision);
+                  const lineage = directLineage(toolCall);
                   const mcpAppDesc = parseMcpApp(toolCall.mcpApp);
-                  const hasMcpApp = Boolean(mcpAppDesc);
+                  const hasMcpApp = Boolean(lineage || mcpAppDesc);
+                  const canRender = !needsApproval && approval?.decision?.type !== 'reject' &&
+                    toolCall.status !== 'error' && !mcpAppDesc?.result?.isError;
                   // Keep an opened app alive when the user collapses its card.
                   const keepToolBodyMounted = isExpanded ||
                     (!needsApproval && hasMcpApp && openedItems.has(itemId));
@@ -961,49 +978,50 @@ export function AIMessageRenderer({
                           id={`tool-body-${itemId}`}
                           className={cn("border-t border-border/30", !isExpanded && "hidden")}
                         >
+                          {canRender && (lineage ? (
+                            <LineageViewer descriptor={lineage} />
+                          ) : mcpAppDesc && (
+                            <McpAppHostFromToolCall
+                              mcpAppRaw={toolCall.mcpApp}
+                              toolName={toolCall.name}
+                              toolCancelled={toolCall.content != null && !mcpAppDesc.result}
+                            />
+                          ))}
                           <div className="px-3 pb-2 max-h-72 overflow-y-auto">
-                            {isExpanded && (
-                              <>
-                                <div className="text-[10px] font-medium text-muted-foreground/50 mb-1 mt-2 uppercase tracking-wider">Arguments</div>
-                                <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono">
-                                  {JSON.stringify(toolCall.args, null, 2)}
-                                </pre>
-                              </>
-                            )}
-                            {!needsApproval && hasMcpApp && (
-                              <div className="mt-2">
-                                <McpAppHostFromToolCall
-                                  mcpAppRaw={toolCall.mcpApp}
-                                  toolName={toolCall.name}
-                                  toolCancelled={toolCall.content != null && !mcpAppDesc?.result}
-                                  className="mb-2"
-                                />
-                              </div>
-                            )}
-                            {isExpanded && !needsApproval && (
-                              <>
-                                <div className={cn(
-                                  "text-[10px] font-medium mb-1 mt-2 uppercase tracking-wider",
-                                  failed ? "text-red-500/70" : "text-muted-foreground/50",
-                                )}>
-                                  {failed ? 'Error' : toolCall.content != null ? 'Result' : 'Running...'}
-                                </div>
-                                {(() => {
-                                  const raw = toolCall.content;
-                                  if (raw == null) return <p className="text-xs text-muted-foreground italic">Waiting...</p>;
-                                  const full = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-                                  const kind = detectArtifactKind(full);
-                                  if (kind !== 'text' && full.length > 100) {
-                                    return <ArtifactViewer content={full} title={`${toolCall.name} result`} />;
-                                  }
-                                  return (
-                                    <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono max-h-40">
-                                      {full.slice(0, 2000)}
-                                    </pre>
-                                  );
-                                })()}
-                              </>
-                            )}
+                            <ToolDetails collapsed={hasMcpApp && canRender}>
+                              {isExpanded && (
+                                <>
+                                  <div className="text-[10px] font-medium text-muted-foreground/50 mb-1 mt-2 uppercase tracking-wider">Arguments</div>
+                                  <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono">
+                                    {JSON.stringify(toolCall.args, null, 2)}
+                                  </pre>
+                                </>
+                              )}
+                              {isExpanded && !needsApproval && (
+                                <>
+                                  <div className={cn(
+                                    "text-[10px] font-medium mb-1 mt-2 uppercase tracking-wider",
+                                    failed ? "text-red-500/70" : "text-muted-foreground/50",
+                                  )}>
+                                    {failed ? 'Error' : toolCall.content != null ? 'Result' : 'Running...'}
+                                  </div>
+                                  {(() => {
+                                    const raw = toolCall.content;
+                                    if (raw == null) return <p className="text-xs text-muted-foreground italic">Waiting...</p>;
+                                    const full = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+                                    const kind = detectArtifactKind(full);
+                                    if (kind !== 'text' && full.length > 100) {
+                                      return <ArtifactViewer content={full} title={`${toolCall.name} result`} />;
+                                    }
+                                    return (
+                                      <pre className="text-[11px] text-foreground/70 bg-muted/40 border border-border/30 p-2 rounded overflow-auto font-mono max-h-40">
+                                        {full.slice(0, 2000)}
+                                      </pre>
+                                    );
+                                  })()}
+                                </>
+                              )}
+                            </ToolDetails>
                           </div>
                         </div>
                       )}

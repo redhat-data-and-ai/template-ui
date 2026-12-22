@@ -131,8 +131,14 @@ Config validation error: branding.colors.light.primary must be a valid hex color
 Template UI can render interactive [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`ui://` HTML) inside chat when Template Agent is connected to a compliant MCP server.
 
 - Enable with `features.mcp_apps_enabled` (or `FEATURE_MCP_APPS_ENABLED`)
-- Point any SEP-1865-compliant server at the agent via `mcp.json` — no per-server UI widgets
+- Point any SEP-1865-compliant server at the agent via `mcp.json`
 
+
+### Data lineage in chat
+
+With an authorized Atlan connection, direct tools and in-process subagents can return an interactive viewer. Hover or focus a dataset or transformation to inspect it. Use the arrow controls to switch direction, the plus controls to follow dependencies and the fullscreen button to explore a larger graph.
+
+The host prefers a declared MCP App on an isolated origin. If the app is unavailable, it can draw a graph from structured traversal results. Follow-up reads require the matching Template Agent changes. See [lineage setup and local testing](docs/lineage.md).
 
 ## 📦 Available Scripts
 
