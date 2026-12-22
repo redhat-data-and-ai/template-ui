@@ -4,6 +4,20 @@ import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { toolCallAppearance } from '../lib/tool-call-appearance';
 import { isSubAgentToolCall, extractSubAgentName } from '../types/deep-agent';
 
+type StepStatus = DerivedStep['status'];
+
+const STATUS_ICON: Record<StepStatus, typeof Loader2> = {
+  done: CheckCircle,
+  error: AlertCircle,
+  running: Loader2,
+};
+
+const STATUS_COLOR: Record<StepStatus, 'green' | 'red' | 'blue'> = {
+  done: 'green',
+  error: 'red',
+  running: 'blue',
+};
+
 interface TaskProgressStepperProps {
   readonly messages: Message[];
   readonly isLoading: boolean;
@@ -64,9 +78,7 @@ export function TaskProgressStepper({ messages, isLoading }: TaskProgressStepper
   return (
     <div className="flex items-center gap-1.5 px-4 py-2 overflow-x-auto">
       {steps.map((step, idx) => {
-        const StatusIcon = step.status === 'done' ? CheckCircle
-          : step.status === 'error' ? AlertCircle
-          : Loader2;
+        const StatusIcon = STATUS_ICON[step.status] ?? Loader2;
 
         return (
           <div key={step.id} className="flex items-center gap-1.5 shrink-0">
@@ -75,7 +87,7 @@ export function TaskProgressStepper({ messages, isLoading }: TaskProgressStepper
             )}
             <Label
               isCompact
-              color={step.status === 'done' ? 'green' : step.status === 'error' ? 'red' : 'blue'}
+              color={STATUS_COLOR[step.status] ?? 'blue'}
               icon={
                 <StatusIcon
                   className={`w-2.5 h-2.5 ${step.status === 'running' ? 'animate-spin' : ''}`}

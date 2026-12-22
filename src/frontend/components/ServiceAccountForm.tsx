@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@patternfly/react-core';
 import { DisclaimerText } from './DisclaimerText';
 import { registerServiceAccount, rotateServiceAccount } from '../services/service-accounts-api';
@@ -22,6 +22,13 @@ export function ServiceAccountForm({ account, disclaimer, onSaved, onCancel }: R
 }>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  // Focus the first field the user has to fill: the password when rotating.
+  useEffect(() => {
+    (account ? passwordRef : usernameRef).current?.focus();
+  }, [account]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,6 +68,7 @@ export function ServiceAccountForm({ account, disclaimer, onSaved, onCancel }: R
         <label className="grid gap-2 text-sm font-medium">
           <span>Service account username</span>
           <input
+            ref={usernameRef}
             name={account ? undefined : 'username'}
             autoComplete="off"
             defaultValue={account}
@@ -70,12 +78,11 @@ export function ServiceAccountForm({ account, disclaimer, onSaved, onCancel }: R
             pattern={account ? undefined : String.raw`[a-z0-9][a-z0-9._\-]{0,62}`}
             title={account ? undefined : 'Start with a lowercase letter or digit. Use lowercase letters, digits, dots, underscores, or hyphens.'}
             className={`${input} read-only:bg-muted read-only:text-muted-foreground`}
-            autoFocus={!account}
           />
         </label>
         <label className="grid gap-2 text-sm font-medium">
           <span>Service account password</span>
-          <input name="password" type="password" autoComplete="new-password" required className={input} autoFocus={!!account} />
+          <input ref={passwordRef} name="password" type="password" autoComplete="new-password" required className={input} />
         </label>
       </div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4 sm:px-6">
