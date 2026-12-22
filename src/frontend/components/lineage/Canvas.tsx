@@ -45,6 +45,7 @@ function useTip(content: ReactNode) {
 
 function Tooltip({ tip }: { tip: Tip }) {
   const ref = useRef<HTMLDivElement>(null);
+  const transform = useViewportStore(state => state.transform);
   // Render outside the zoomed viewport so fine print stays legible at every scale.
   useLayoutEffect(() => {
     const box = ref.current;
@@ -56,7 +57,7 @@ function Tooltip({ tip }: { tip: Tip }) {
     const top = above > 8 ? above : target.bottom - frame.top + 10;
     box.style.left = Math.max(8, Math.min(left, frame.width - box.offsetWidth - 8)) + 'px';
     box.style.top = Math.max(8, Math.min(top, frame.height - box.offsetHeight - 8)) + 'px';
-  }, [tip]);
+  }, [tip, transform]);
   return <div ref={ref} className="lg-tooltip" role="tooltip" id={tip.id}>{tip.content}</div>;
 }
 
@@ -171,8 +172,8 @@ function InteractiveCanvas(props: LineageGraphProps) {
   const [tip, show] = useState<Tip | null>(null);
   const id = useId().replace(/[^\w-]/g, '');
   const { zoomIn, zoomOut, fitView } = useReactFlow();
+  useLayoutEffect(() => show(null), [nodes]);
   useLayoutEffect(() => {
-    show(null);
     const frame = requestAnimationFrame(() => void fitView(fitOptions));
     return () => cancelAnimationFrame(frame);
   }, [nodes, viewportWidth, viewportHeight, fitOptions, fitView]);
@@ -192,7 +193,7 @@ function InteractiveCanvas(props: LineageGraphProps) {
           <ReactFlow id={`lineage-${id}`} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
             nodesConnectable={false} nodesDraggable={false} elementsSelectable={false} nodesFocusable={false}
             edgesFocusable={false} deleteKeyCode={null} minZoom={0.1} maxZoom={2.5}
-            onMoveStart={() => show(null)} fitView fitViewOptions={fitOptions} />
+            onMoveStart={event => { if (event) show(null); }} fitView fitViewOptions={fitOptions} />
           {tip && <Tooltip tip={tip} />}
           {loading && <div className="lg-notice" role="status"><LoaderCircle className="animate-spin" size={14} />Loading lineage…</div>}
           {error && <div className="lg-notice" role="alert">Couldn’t load more lineage. Try again.</div>}

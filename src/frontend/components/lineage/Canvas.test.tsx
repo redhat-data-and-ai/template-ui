@@ -13,7 +13,7 @@ interface LayoutProps {
   edges: Edge[];
   nodeTypes: { asset: ComponentType<Pick<Node, 'data'>> };
   edgeTypes: { transform: ComponentType<Pick<EdgeProps, 'data' | 'sourceX' | 'sourceY' | 'targetX' | 'targetY'>> };
-  onMoveStart: () => void;
+  onMoveStart: (event: React.PointerEvent | null) => void;
 }
 
 // jsdom has no layout measurements. Use the computed Dagre positions to render
@@ -31,7 +31,7 @@ vi.mock('@xyflow/react', async importOriginal => ({
     const Transform = edgeTypes.transform;
     const position = (id: string) => nodes.find(node => node.id === id).position;
     return (
-      <div data-testid="viewport" onPointerDown={onMoveStart}>
+      <div data-testid="viewport" onPointerDown={onMoveStart} onScroll={() => onMoveStart(null)}>
         {nodes.map(node => <div key={node.id} style={{ width: node.width }}><Asset data={node.data} /></div>)}
         {edges.map(edge => (
           <Transform key={edge.id} data={edge.data}
@@ -80,6 +80,9 @@ describe('lineage canvas', () => {
     fireEvent.keyDown(inspect, { key: 'Escape' });
     expect(screen.queryByRole('tooltip')).toBeNull();
     fireEvent.click(inspect);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Sales / Shop');
+    // Automatic fit-view moves have no source event. Keep the inspection open.
+    fireEvent.scroll(screen.getByTestId('viewport'));
     expect(screen.getByRole('tooltip')).toHaveTextContent('Sales / Shop');
     fireEvent.pointerDown(screen.getByTestId('viewport'));
     expect(screen.queryByRole('tooltip')).toBeNull();
