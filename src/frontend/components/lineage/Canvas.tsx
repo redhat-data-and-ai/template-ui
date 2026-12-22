@@ -69,22 +69,26 @@ function Asset({ data: { asset, root } }: NodeProps<AssetNode>) {
     : /view/i.test(asset.typeName) ? PanelsTopLeft : Table2;
   const tooltip = useTip(
     <>
-      <strong>{asset.name}</strong>
+      <strong>{asset.name}</strong>{' '}
       <span>{[asset.typeName, asset.connectorName].filter(Boolean).join(' · ')}</span>
-      {location && <span>{location}</span>}
-      {asset.qualifiedName && <span>{asset.qualifiedName}</span>}
+      {location && <span> {location}</span>}
+      {asset.qualifiedName && <span> {asset.qualifiedName}</span>}
     </>,
   );
   return (
     <div className="lg-asset nopan" data-testid="lineage-node" data-guid={asset.guid} data-root={root}
-      tabIndex={0} role="group" aria-label={asset.name} {...tooltip}>
+      role="group" aria-label={asset.name} onMouseEnter={tooltip.onMouseEnter} onMouseLeave={tooltip.onMouseLeave}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="lg-kind"><Table2 size={12} />{asset.typeName.replace(/([a-z])([A-Z])/g, '$1 $2')}
         {root && <span>Root</span>}
       </div>
       <div className="lg-asset-name">
-        <Icon size={18} className={dbt ? 'lg-dbt' : 'lg-warehouse'} />
-        <strong>{asset.name}</strong>
+        <button type="button" className="lg-inspect" aria-label={`Inspect ${asset.name}`}
+          aria-describedby={tooltip['aria-describedby']} onFocus={tooltip.onFocus}
+          onBlur={tooltip.onBlur} onClick={tooltip.onFocus}>
+          <Icon size={18} className={dbt ? 'lg-dbt' : 'lg-warehouse'} />
+          <strong>{asset.name}</strong>
+        </button>
         {asset.url && (
           <a aria-label={`Open ${asset.name} in Atlan`} href={asset.url} target="_blank" rel="noopener noreferrer">
             <ExternalLink size={14} />
@@ -111,7 +115,7 @@ function Asset({ data: { asset, root } }: NodeProps<AssetNode>) {
 function Transform(props: EdgeProps<ProcessEdge>) {
   const [path, x, y] = getBezierPath(props);
   const names = props.data?.processes ?? [];
-  const tooltip = useTip(<><strong>Transformation</strong>{names.map((name) => <span key={name}>{name}</span>)}</>);
+  const tooltip = useTip(<><strong>Transformation</strong>{names.map((name) => <span key={name}> {name}</span>)}</>);
   return (
     <>
       <BaseEdge path={path} markerEnd={props.markerEnd} />

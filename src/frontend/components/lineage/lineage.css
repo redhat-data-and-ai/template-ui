@@ -31,7 +31,7 @@
 .lineage-graph[data-fullscreen="true"] { height: 100%; }
 .lineage-graph button, .lineage-graph a { cursor: pointer; }
 .lineage-graph button:disabled { opacity: .5; cursor: default; }
-.lineage-graph :is(button, a, .lg-asset):focus-visible {
+.lineage-graph :is(button, a):focus-visible {
   outline: 2px solid var(--lg-blue);
   outline-offset: 3px;
 }
@@ -91,6 +91,7 @@
   font-size: 9px;
 }
 .lg-asset-name { font-size: 15px; gap: 8px; }
+.lg-inspect { display: flex; align-items: center; gap: inherit; min-width: 0; text-align: left; }
 .lg-asset-name strong, .lg-location, .lg-kind {
   white-space: nowrap;
   overflow: hidden;

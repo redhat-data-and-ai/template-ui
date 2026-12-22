@@ -52,6 +52,13 @@ test('direct lineage supports hover, keyboard inspection, zoom, fullscreen and r
   await root.hover();
   await expect(graph.getByRole('tooltip')).toContainText('SALES.MARTS.Orders');
   await viewer.screenshot({ path: info.outputPath('lineage.png') });
+  const inspect = root.getByRole('button', { name: 'Inspect Orders' });
+  await inspect.focus();
+  await expect(inspect).toHaveAccessibleDescription(/SALES\.MARTS\.Orders/);
+  await page.keyboard.press('Escape');
+  await expect(graph.getByRole('tooltip')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(graph.getByRole('tooltip')).toContainText('SALES.MARTS.Orders');
   await graph.getByRole('button', { name: 'Transformation: Aggregate orders' }).focus();
   await expect(graph.getByRole('tooltip')).toContainText('Aggregate orders');
   await page.keyboard.press('Escape');
