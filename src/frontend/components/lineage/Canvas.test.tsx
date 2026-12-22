@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Edge, EdgeProps, Node } from '@xyflow/react';
 import Canvas from './Canvas';
@@ -32,7 +32,11 @@ vi.mock('@xyflow/react', async importOriginal => ({
     const position = (id: string) => nodes.find(node => node.id === id).position;
     return (
       <div data-testid="viewport" onPointerDown={onMoveStart} onScroll={() => onMoveStart(null)}>
-        {nodes.map(node => <div key={node.id} style={{ width: node.width }}><Asset data={node.data} /></div>)}
+        {nodes.map(node => (
+          <div key={node.id} role={node.ariaRole} aria-label={node.ariaLabel} style={{ width: node.width }}>
+            <Asset data={node.data} />
+          </div>
+        ))}
         {edges.map(edge => (
           <Transform key={edge.id} data={edge.data}
             sourceX={position(edge.source).x} sourceY={position(edge.source).y}
@@ -67,7 +71,7 @@ describe('lineage canvas', () => {
 
   it('describes assets on hover, focus and click, and dismisses tooltips on Escape or pan', () => {
     render(<Canvas graph={graph} />);
-    const root = screen.getByRole('group', { name: 'Orders' });
+    const root = within(screen.getByRole('group', { name: 'Orders' })).getByTestId('lineage-node');
     expect(root).toHaveAttribute('data-root', 'true');
     expect(screen.getByRole('link', { name: 'Open Orders in Atlan' })).toHaveAttribute('href', orders.url);
     fireEvent.mouseEnter(root);

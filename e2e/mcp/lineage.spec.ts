@@ -49,6 +49,7 @@ test('direct lineage supports hover, keyboard inspection, zoom, fullscreen and r
   const graph = viewer.getByTestId('lineage-graph');
   await expect(graph.getByTestId('lineage-node')).toHaveCount(4);
   const root = graph.locator('[data-guid="a"]');
+  await expect(graph.getByRole('group', { name: 'Orders', exact: true })).toHaveAttribute('aria-roledescription', 'node');
   await root.hover();
   await expect(graph.getByRole('tooltip')).toContainText('SALES.MARTS.Orders');
   await viewer.screenshot({ path: info.outputPath('lineage.png') });

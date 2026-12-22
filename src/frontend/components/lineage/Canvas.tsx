@@ -78,7 +78,7 @@ function Asset({ data: { asset, root } }: NodeProps<AssetNode>) {
   );
   return (
     <div className="lg-asset nopan" data-testid="lineage-node" data-guid={asset.guid} data-root={root}
-      role="group" aria-label={asset.name} onMouseEnter={tooltip.onMouseEnter} onMouseLeave={tooltip.onMouseLeave}>
+      onMouseEnter={tooltip.onMouseEnter} onMouseLeave={tooltip.onMouseLeave}>
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="lg-kind"><Table2 size={12} />{asset.typeName.replace(/([a-z])([A-Z])/g, '$1 $2')}
         {root && <span>Root</span>}
@@ -156,6 +156,8 @@ function diagram(graph: LineageData, compact: boolean) {
     const { x, y } = dag.node(id);
     return {
       id, width, height, type: 'asset', data: { asset, root: graph.roots.includes(asset.guid) },
+      // React Flow adds aria-roledescription to the wrapper even when only the controls take focus.
+      ariaRole: 'group', ariaLabel: asset.name,
       position: { x: x - width / 2, y: y - height / 2 },
     };
   });
