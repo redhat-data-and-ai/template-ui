@@ -23,6 +23,7 @@ export interface AppData {
   refreshableToken: string;
   agentName: string;
   basePath?: string;
+  mcpSandboxOrigin?: string;
   branding?: BrandingConfig;
   features?: FeaturesConfig;
   userRole?: 'owners' | 'admins' | 'builders' | 'users' | null;

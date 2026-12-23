@@ -1,4 +1,6 @@
 import type React from "react";
+import { useSelector } from "react-redux";
+import type { RootState } from "../redux/store";
 import type { Message } from "@langchain/langgraph-sdk";
 import { AlertCircle, Check, CheckCircle, ChevronDown, ChevronRight, Copy, Download, Loader2, Pencil, RotateCcw, Bot, User } from "lucide-react";
 import type { InterruptInfo, ApprovalSubmission } from "../types/deep-agent";
@@ -30,6 +32,8 @@ import { isSubAgentToolCall, detectArtifactKind } from "../types/deep-agent";
 import { SubAgentIndicator } from "./SubAgentIndicator";
 import { ArtifactViewer } from "./ArtifactViewer";
 import { McpAppHostFromToolCall } from "./McpAppHost";
+import { LineageViewer } from "./LineageViewer";
+import { directLineage, isLineageTool } from "../services/lineage";
 import { TodoStrip } from "./TodoStrip";
 import { FeedbackButtons, FeedbackCommentBox, useFeedback } from "./FeedbackButtons";
 import { CustomDataRenderer } from "./CustomDataRenderer";
@@ -53,6 +57,19 @@ function isUserQuestion(value: unknown): boolean {
   return Boolean(
     value && typeof value === 'object' && !Array.isArray(value)
     && (value as { type?: unknown }).type === 'user_question',
+  );
+}
+
+function ToolDetails({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+  return (
+    <div className="px-3 pb-2 max-h-72 overflow-y-auto">
+      {collapsed ? (
+        <details>
+          <summary className="cursor-pointer text-xs text-muted-foreground pt-2">Tool details</summary>
+          {children}
+        </details>
+      ) : children}
+    </div>
   );
 }
 
@@ -578,6 +595,7 @@ export interface TurnToolCall {
   content?: unknown;
   status?: string;
   mcpApp?: unknown;
+  artifact?: unknown;
 }
 
 export type TurnThoughtItem =
@@ -739,6 +757,16 @@ function toolQueryHint(tool: TurnToolCall): string | null {
   return trimmed.length > 50 ? `${trimmed.slice(0, 47)}...` : trimmed;
 }
 
+function toolViews(call: TurnToolCall, enabled: boolean, approval?: ToolApproval) {
+  if (!enabled || (approval && approval.decision?.type !== 'approve')) return {};
+  const app = parseMcpApp(call.mcpApp);
+  // Ordinary apps handle their own error results. A failed lineage traversal
+  // must never be offered to the more permissive generic host.
+  const lineage = app?.result?.isError ? undefined : directLineage(call);
+  const generic = app && !isLineageTool(app.toolName || call.name) ? app : null;
+  return { lineage, generic };
+}
+
 interface AIMessageRendererProps {
   message: Message;
   /** Every AI message in this reply. One thought holds them until the answer. */
@@ -746,11 +774,13 @@ interface AIMessageRendererProps {
   approvalBindings?: Map<string, ToolApproval>;
   thinkingLive?: boolean;
   autoOpenMcpApps?: boolean;
+  mcpAppsEnabled?: boolean;
   questionContent?: ReactNode;
 }
 
 export function AIMessageRenderer({
   message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
+  mcpAppsEnabled = true,
 }: AIMessageRendererProps) {
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
@@ -769,10 +799,12 @@ export function AIMessageRenderer({
           item.tools.forEach((call, toolIndex) => {
             if (isSubAgentToolCall(call) || call.name === 'write_todos') return;
             const key = toolCardId(messageId, segmentIndex, itemIndex, toolIndex, call.id);
-            if (call.id && approvalBindings?.has(call.id) && !userCollapsed.current.has(key)) next.add(key);
-            if (parseMcpApp(call.mcpApp)) {
-              if (autoOpenMcpApps && !userCollapsed.current.has(key)) next.add(key);
-            } else if (call.content != null && !userExpanded.current.has(key)) {
+            const approval = call.id ? approvalBindings?.get(call.id) : undefined;
+            if (approval && !userCollapsed.current.has(key)) next.add(key);
+            const { lineage, generic } = toolViews(call, mcpAppsEnabled, approval);
+            if (lineage || generic) {
+              if ((lineage || autoOpenMcpApps) && !userCollapsed.current.has(key)) next.add(key);
+            } else if (!approval && call.content != null && !userExpanded.current.has(key)) {
               next.delete(key);
             }
           });
@@ -780,7 +812,7 @@ export function AIMessageRenderer({
       });
       return next.size === previous.size && [...next].every(key => previous.has(key)) ? previous : next;
     });
-  }, [messageKey, message, turn, approvalBindings, autoOpenMcpApps]);
+  }, [messageKey, message, turn, approvalBindings, autoOpenMcpApps, mcpAppsEnabled]);
 
   useEffect(() => {
     setOpenedItems(previous => {
@@ -904,8 +936,8 @@ export function AIMessageRenderer({
                   const isExpanded = expandedItems.has(itemId);
                   const approval = toolCall.id ? approvalBindings?.get(toolCall.id) : undefined;
                   const needsApproval = Boolean(approval && !approval.decision);
-                  const mcpAppDesc = parseMcpApp(toolCall.mcpApp);
-                  const hasMcpApp = Boolean(mcpAppDesc);
+                  const { lineage, generic: mcpAppDesc } = toolViews(toolCall, mcpAppsEnabled, approval);
+                  const hasMcpApp = Boolean(lineage || mcpAppDesc);
                   // Keep an opened app alive when the user collapses its card.
                   const keepToolBodyMounted = isExpanded ||
                     (!needsApproval && hasMcpApp && openedItems.has(itemId));
@@ -959,7 +991,16 @@ export function AIMessageRenderer({
                           id={`tool-body-${itemId}`}
                           className={cn("border-t border-border/30", !isExpanded && "hidden")}
                         >
-                          <div className="px-3 pb-2 max-h-72 overflow-y-auto">
+                          {lineage ? (
+                            <LineageViewer descriptor={lineage} />
+                          ) : mcpAppDesc && (
+                            <McpAppHostFromToolCall
+                              mcpAppRaw={toolCall.mcpApp}
+                              toolName={toolCall.name}
+                              toolCancelled={toolCall.content != null && !mcpAppDesc.result}
+                            />
+                          )}
+                          <ToolDetails collapsed={hasMcpApp && !failed && !mcpAppDesc?.result?.isError}>
                             {isExpanded && (
                               <>
                                 {isMcpAuth && (
@@ -970,16 +1011,6 @@ export function AIMessageRenderer({
                                   {JSON.stringify(toolCall.args, null, 2)}
                                 </pre>
                               </>
-                            )}
-                            {!needsApproval && hasMcpApp && (
-                              <div className="mt-2">
-                                <McpAppHostFromToolCall
-                                  mcpAppRaw={toolCall.mcpApp}
-                                  toolName={toolCall.name}
-                                  toolCancelled={toolCall.content != null && !mcpAppDesc?.result}
-                                  className="mb-2"
-                                />
-                              </div>
                             )}
                             {isExpanded && !needsApproval && (
                               <>
@@ -1005,7 +1036,7 @@ export function AIMessageRenderer({
                                 })()}
                               </>
                             )}
-                          </div>
+                          </ToolDetails>
                         </div>
                       )}
                       {approval && <ToolApprovalControls approval={approval} />}
@@ -1026,7 +1057,7 @@ export function AIMessageRenderer({
       </div>
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent]);
+  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent, mcpAppsEnabled]);
 
   return (
     <div className="space-y-2 w-full">
@@ -1101,6 +1132,7 @@ export function ChatMessagesView({
   onExportMarkdown,
   onExportJson,
 }: ChatMessagesViewProps) {
+  const mcpAppsEnabled = useSelector((state: RootState) => state.config.features?.mcp_apps_enabled === true);
   const approvalsDisabled = isResuming || isApprovalBusy;
   const approvals = useInterruptApprovals(
     pendingInterrupts, approvalsDisabled, onInterruptResume, onAlwaysAllow, isResuming, resumingInterruptId,
@@ -1290,6 +1322,7 @@ export function ChatMessagesView({
                     message={message}
                     turn={turn}
                     approvalBindings={bindings}
+                    mcpAppsEnabled={mcpAppsEnabled}
                     autoOpenMcpApps={isLoading && messageIndex > lastHumanMessageIndex}
                     thinkingLive={thinkingLive && (lastTurnMessage.id ?? '') === (messages[lastAiMessageIndex]?.id ?? '')}
                     questionContent={

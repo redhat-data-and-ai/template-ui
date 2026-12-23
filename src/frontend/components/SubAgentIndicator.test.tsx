@@ -45,3 +45,28 @@ describe('SubAgentIndicator approval arguments', () => {
     expect(screen.getByRole('button', { name: 'Approve tool call: task' })).toBeVisible();
   });
 });
+
+vi.mock('./LineageViewer', () => ({LineageViewer: () => <div>Catalog graph</div>}));
+
+describe('delegated lineage', () => {
+  const artifact = { mcp_apps: [{
+    toolName: 'traverse_lineage_tool', toolCallId: 'child', server: 'catalog',
+    result: { structuredContent: {} },
+  }] };
+
+  it.each(['success', undefined])('shows a completed graph without requiring prose on replay (%s)', status => {
+    render(<SubAgentIndicator toolCall={{ ...toolCall, content: '', status, artifact }} messageId="m" index={0} />);
+    expect(screen.getByText('Complete')).toBeVisible();
+    expect(screen.getByText('Catalog graph')).toBeVisible();
+  });
+
+  it('hides child results during approval, after rejection, and on error', () => {
+    const props = {toolCall: { ...toolCall, artifact, content: 'Complete' }, messageId: 'm', index: 0};
+    const {rerender} = render(<SubAgentIndicator {...props} approval={approval}/>);
+    expect(screen.queryByText('Catalog graph')).toBeNull();
+    rerender(<SubAgentIndicator {...props} approval={{...approval, decision: {type: 'reject', message: 'no'}}}/>);
+    expect(screen.queryByText('Catalog graph')).toBeNull();
+    rerender(<SubAgentIndicator {...props} toolCall={{...props.toolCall, status:'error'}}/>);
+    expect(screen.queryByText('Catalog graph')).toBeNull();
+  });
+});

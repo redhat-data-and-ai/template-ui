@@ -15,6 +15,8 @@ export interface McpAppToolResult {
 
 export interface McpAppDescriptor {
   server: string;
+  /** Opaque agent-issued authorization context. Never passed into an app. */
+  lineageScope?: string;
   resourceUri: string;
   toolName?: string;
   visibility?: string[];
@@ -40,6 +42,7 @@ export function parseMcpApp(value: unknown): McpAppDescriptor | null {
   }
   return {
     server,
+    ...(typeof obj.lineageScope === 'string' ? { lineageScope: obj.lineageScope } : {}),
     resourceUri,
     toolName: typeof obj.toolName === "string" ? obj.toolName : undefined,
     visibility: Array.isArray(obj.visibility)
@@ -347,7 +350,8 @@ function decodeMcpAppHtmlContent(
 }
 
 /**
- * Resolve sandbox_proxy.html on the current origin (same-origin interim).
+ * Use the isolated proxy when configured. Legacy apps retain the base-path
+ * proxy on installations without an external sandbox.
  * Always sets `hostOrigin` so the proxy can target postMessage even when
  * Referrer-Policy strips document.referrer (Helmet default is no-referrer).
  * AppRenderer / AppFrame appends `csp` when SandboxConfig.csp is set.
@@ -363,7 +367,10 @@ export function getMcpAppsSandboxUrl(options?: {
     typeof globalThis.window !== "undefined" && globalThis.window.location?.origin
       ? globalThis.window.location.origin
       : "http://localhost";
-  const url = new URL(path.startsWith("/") ? path : `/${path}`, origin);
+  const sandbox = globalThis.window?.APP_DATA?.mcpSandboxOrigin;
+  const url = sandbox
+    ? new URL("/sandbox_proxy.html", sandbox)
+    : new URL(path.startsWith("/") ? path : `/${path}`, origin);
   url.searchParams.set("hostOrigin", origin);
   if (options?.permissions && Object.keys(options.permissions).length > 0) {
     url.searchParams.set("permissions", JSON.stringify(options.permissions));

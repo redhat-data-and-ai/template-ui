@@ -4,7 +4,7 @@ import { render, screen, act, fireEvent, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import type { Message } from '@langchain/langgraph-sdk';
-import { ChatMessagesView } from './ChatMessagesView';
+import { AIMessageRenderer, ChatMessagesView } from './ChatMessagesView';
 import chatsReducer from '../redux/slices/chats';
 import configReducer from '../redux/slices/config';
 import personalizationReducer from '../redux/slices/personalization';
@@ -52,6 +52,62 @@ function makeBaseProps(overrides: Record<string, unknown> = {}) {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+vi.mock('./McpAppHost', () => ({
+  McpAppHostFromToolCall: ({ mcpAppRaw }: { mcpAppRaw: { result: { isError: boolean } } }) =>
+    <div data-testid="app-host">{mcpAppRaw.result.isError ? 'App error' : 'App result'}</div>,
+}));
+vi.mock('./LineageViewer', () => ({ LineageViewer: () => <div data-testid="lineage-viewer" /> }));
+
+describe('ChatMessagesView — MCP App availability', () => {
+  function toolMessage(name: string, isError: boolean, status = 'success') {
+    const mcpApp = { server: 'catalog', toolName: name, resourceUri: 'ui://catalog/app', result: { isError } };
+    return { type: 'ai', id: 'reply', content: '', tool_calls: [
+      { id: 'call', name, args: {}, content: 'Tool response', status, mcpApp },
+    ] } as unknown as Message;
+  }
+
+  it.each(['success', 'error'])('lets a generic app display an MCP error alongside the text (%s)', status => {
+    render(<AIMessageRenderer message={toolMessage('show_chart', true, status)} />);
+    expect(screen.getByText('Click to open UI')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /Expand tool call/ }));
+    expect(screen.getByTestId('app-host')).toHaveTextContent('App error');
+    expect(screen.getByText('Tool response')).toBeVisible();
+  });
+
+  it('opens successful lineage in its dedicated viewer', () => {
+    render(<AIMessageRenderer message={toolMessage('traverse_lineage_tool', false)} />);
+    expect(screen.getByTestId('lineage-viewer')).toBeInTheDocument();
+    expect(screen.queryByTestId('app-host')).toBeNull();
+  });
+
+  it.each([[true, 'success'], [false, 'error']] as const)('keeps failed lineage out of both hosts (%s, %s)', (isError, status) => {
+    render(<AIMessageRenderer message={toolMessage('traverse_lineage_tool', isError, status)} />);
+    expect(screen.queryByText('Click to open UI')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Expand tool call/ }));
+    expect(screen.queryByTestId('app-host')).toBeNull();
+    expect(screen.queryByTestId('lineage-viewer')).toBeNull();
+    expect(screen.getByText('Tool response')).toBeVisible();
+  });
+
+  it.each([null, { type: 'reject' as const }])('blocks a generic app while pending or rejected (%j)', decision => {
+    const approval = { key: 'approval', actionIndex: 0, request: { name: 'show_chart', args: {} },
+      disabled: false, decision, decide: vi.fn() };
+    render(<AIMessageRenderer message={toolMessage('show_chart', true)} approvalBindings={new Map([['call', approval]])} />);
+    expect(screen.queryByTestId('app-host')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Collapse tool call/ }));
+    expect(screen.queryByText('Click to open UI')).toBeNull();
+  });
+
+  it('keeps tool details available when apps are disabled', () => {
+    const messages = [HUMAN_MESSAGE, toolMessage('show_chart', false)];
+    render(<Provider store={makeStore()}><ChatMessagesView {...makeBaseProps({ messages })} /></Provider>);
+    expect(screen.queryByText('Click to open UI')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Expand tool call/ }));
+    expect(screen.queryByTestId('app-host')).toBeNull();
+    expect(screen.getByText('Tool response').closest('details')).toBeNull();
+  });
+});
 
 describe('ChatMessagesView — thoughts', () => {
   it('does not render an image inside a thought', () => {

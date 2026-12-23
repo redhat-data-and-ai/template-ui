@@ -12,6 +12,8 @@ export interface ToolCallWithContent {
   args: Record<string, unknown>;
   id: string;
   content?: unknown;
+  artifact?: unknown;
+  status?: string;
 }
 
 export interface HITLActionRequest {
