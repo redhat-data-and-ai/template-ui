@@ -36,6 +36,18 @@ import { CustomDataRenderer } from "./CustomDataRenderer";
 import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 
+function singleRunningSubagentId(messages: Message[]): string | null {
+  const running: string[] = [];
+  for (const message of messages) {
+    const calls = (message as Message & { tool_calls?: Array<{ id?: string; name: string; args?: Record<string, unknown>; content?: unknown }> }).tool_calls;
+    if (message.type !== 'ai' || !Array.isArray(calls)) continue;
+    for (const call of calls) {
+      if (call.id && isSubAgentToolCall(call) && isRunningToolCall(call)) running.push(call.id);
+    }
+  }
+  return running.length === 1 ? running[0] : null;
+}
+
 const TOOL_STATE_ICON: Record<ReturnType<typeof toolCallAppearance>["state"], ReactNode> = {
   error: <AlertCircle className="w-3 h-3 text-red-500 shrink-0" aria-hidden="true" />,
   done: <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />,
@@ -578,6 +590,7 @@ export interface TurnToolCall {
   content?: unknown;
   status?: string;
   mcpApp?: unknown;
+  transcript?: unknown[];
 }
 
 export type TurnThoughtItem =
@@ -611,6 +624,42 @@ function messagePieces(message: Message): Array<
   return pieces;
 }
 
+type TranscriptEntry = {
+  id?: string;
+  thinking?: string;
+  content?: string;
+  tool_calls?: Array<{ id?: string }>;
+};
+
+function transcriptEntries(value: unknown): TranscriptEntry[] {
+  return Array.isArray(value) ? value as TranscriptEntry[] : [];
+}
+
+/** A later tool update often has no thought. Keep the thought already on the card. */
+function mergeTranscriptEntries(current: unknown, incoming: unknown): TranscriptEntry[] {
+  const merged = transcriptEntries(current).map((entry) => ({
+    ...entry,
+    ...(entry.tool_calls ? { tool_calls: [...entry.tool_calls] } : {}),
+  }));
+  for (const entry of transcriptEntries(incoming)) {
+    const match = entry.id ? merged.find((item) => item.id === entry.id) : undefined;
+    if (!match) {
+      merged.push({ ...entry });
+      continue;
+    }
+    if (entry.thinking) match.thinking = entry.thinking;
+    if (entry.content) match.content = entry.content;
+    if (entry.tool_calls?.length) {
+      const calls = match.tool_calls ?? [];
+      for (const call of entry.tool_calls) {
+        if (!call.id || !calls.some((item) => item.id === call.id)) calls.push(call);
+      }
+      match.tool_calls = calls;
+    }
+  }
+  return merged;
+}
+
 /** Sentence stays outside. Later thoughts and tool calls stay in one block, in arrival order. */
 export function buildTurnSegments(messages: Message[]): TurnSegment[] {
   const pieces: Array<
@@ -635,7 +684,18 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
         }
         const previous = toolListById.get(tool.id);
         if (previous) {
-          previous[toolIndexById.get(tool.id) ?? 0] = tool;
+          const index = toolIndexById.get(tool.id) ?? 0;
+          const prior = previous[index] as TurnToolCall & { transcript?: unknown[] };
+          const next = tool as TurnToolCall & { transcript?: unknown[] };
+          const priorArgsEmpty = prior.args == null || Object.keys(prior.args).length === 0;
+          const nextArgsEmpty = next.args == null || Object.keys(next.args ?? {}).length === 0;
+          previous[index] = {
+            ...prior,
+            ...next,
+            args: priorArgsEmpty && !nextArgsEmpty ? next.args : (nextArgsEmpty ? prior.args : next.args),
+            content: next.content != null ? next.content : prior.content,
+            transcript: mergeTranscriptEntries(prior.transcript, next.transcript),
+          };
           continue;
         }
         toolListById.set(tool.id, tools);
@@ -643,6 +703,29 @@ export function buildTurnSegments(messages: Message[]): TurnSegment[] {
         tools.push(tool);
       }
       if (tools.length > 0) pieces.push({ kind: 'tools', tools });
+    }
+  }
+  const namedSubagent = pieces.flatMap((piece) => piece.kind === 'tools' ? piece.tools : [])
+    .find((tool) => isSubAgentToolCall(tool));
+  if (namedSubagent) {
+    const bareTasks = pieces.flatMap((piece) => piece.kind === 'tools' ? piece.tools : [])
+      .filter((tool) => tool !== namedSubagent
+        && tool.name === 'task'
+        && (tool.args == null || Object.keys(tool.args).length === 0));
+    let transcript = namedSubagent.transcript;
+    for (const tool of bareTasks) transcript = mergeTranscriptEntries(transcript, tool.transcript);
+    const shown = { ...namedSubagent, transcript };
+    for (const piece of pieces) {
+      if (piece.kind !== 'tools') continue;
+      piece.tools = piece.tools.flatMap((tool) => {
+        if (tool === namedSubagent) return [shown];
+        if (bareTasks.includes(tool)) return [];
+        return [tool];
+      });
+    }
+    for (let index = pieces.length - 1; index >= 0; index -= 1) {
+      const piece = pieces[index];
+      if (piece.kind === 'tools' && piece.tools.length === 0) pieces.splice(index, 1);
     }
   }
   const segments: TurnSegment[] = [];
@@ -744,13 +827,15 @@ interface AIMessageRendererProps {
   /** Every AI message in this reply. One thought holds them until the answer. */
   turn?: Message[];
   approvalBindings?: Map<string, ToolApproval>;
+  extraApprovals?: ToolApproval[];
+  extraApprovalOwnerId?: string;
   thinkingLive?: boolean;
   autoOpenMcpApps?: boolean;
   questionContent?: ReactNode;
 }
 
 export function AIMessageRenderer({
-  message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
+  message, turn, approvalBindings, extraApprovals, extraApprovalOwnerId, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
@@ -886,6 +971,8 @@ export function AIMessageRenderer({
                         messageId={toolCall.id ?? `${message.id ?? 'msg'}-${index}-${itemIndex}`}
                         index={idx}
                         approval={toolCall.id ? approvalBindings?.get(toolCall.id) : undefined}
+                        approvalBindings={approvalBindings}
+                        extraApprovals={toolCall.id === extraApprovalOwnerId ? extraApprovals : undefined}
                         question={questionContent && key === runningSubagentKey ? embedQuestion(questionContent) : undefined}
                       />
                     );
@@ -1026,7 +1113,7 @@ export function AIMessageRenderer({
       </div>
     );
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent]);
+  }, [messageKey, turn, expandedItems, openedItems, approvalBindings, extraApprovals, extraApprovalOwnerId, thinkingLive, questionContent]);
 
   return (
     <div className="space-y-2 w-full">
@@ -1106,6 +1193,9 @@ export function ChatMessagesView({
     pendingInterrupts, approvalsDisabled, onInterruptResume, onAlwaysAllow, isResuming, resumingInterruptId,
   );
   const { bindings, unmatched } = bindToolApprovals(messages, approvals);
+  const runningSubagentId = singleRunningSubagentId(messages);
+  const nestedApprovals = runningSubagentId ? unmatched : [];
+  const looseApprovals = runningSubagentId ? [] : unmatched;
   const pendingInterrupt = pendingInterrupts[0];
   const bottomRef = useRef<HTMLDivElement>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -1291,6 +1381,8 @@ export function ChatMessagesView({
                     turn={turn}
                     approvalBindings={bindings}
                     autoOpenMcpApps={isLoading && messageIndex > lastHumanMessageIndex}
+                    extraApprovals={nestedApprovals}
+                    extraApprovalOwnerId={runningSubagentId ?? undefined}
                     thinkingLive={thinkingLive && (lastTurnMessage.id ?? '') === (messages[lastAiMessageIndex]?.id ?? '')}
                     questionContent={
                       questionNestMessageIndex >= messageIndex && questionNestMessageIndex < turnEnd
@@ -1377,7 +1469,7 @@ export function ChatMessagesView({
               </div>
             </div>
           )}
-          {unmatched.map((approval, index) => {
+          {looseApprovals.map((approval, index) => {
             // Some subgraph tool calls are absent from parent-thread messages.
             // Show their exact request in the same tool-card UI; never guess an owner.
             const id = `pending-${approval.interruptId ?? index}-${approval.actionIndex}`;

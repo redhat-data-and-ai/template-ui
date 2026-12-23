@@ -12,11 +12,13 @@ interface UserSettingsState {
   _userOverrides: { debugMode?: boolean };
 }
 
-const STORAGE_KEY = scopedStorageKey('template-ui-settings');
+function settingsKey(): string {
+  return scopedStorageKey('template-ui-settings');
+}
 
 function loadSettings(): UserSettingsState {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = localStorage.getItem(settingsKey());
     if (stored) {
       const parsed = JSON.parse(stored);
       return {
@@ -43,7 +45,7 @@ function loadSettings(): UserSettingsState {
 
 function persistSettings(settings: UserSettingsState) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(settingsKey(), JSON.stringify(settings));
   } catch {
     // ignore
   }

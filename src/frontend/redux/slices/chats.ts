@@ -1,6 +1,6 @@
 import { createSelector, createSlice, PayloadAction } from '@reduxjs/toolkit';
 import type { Message } from '@langchain/langgraph-sdk';
-import type { SubAgentInfo, InterruptInfo, TaskStep } from '../../types/deep-agent';
+import { extractDelegationText, isSubAgentToolCall, type SubAgentInfo, type InterruptInfo, type SubagentTranscriptEntry, type SubagentTranscriptTool, type TaskStep } from '../../types/deep-agent';
 import { withMcpAppArguments } from '../../types/mcp-apps';
 import { assignThreadToProjectThunk, deleteProjectThunk, unassignAllThreadsThunk } from './projects';
 
@@ -73,12 +73,45 @@ const initialState: ChatsState = {
 
 type ToolCallRecord = {
   id?: string;
+  name?: string;
   content?: unknown;
   status?: string;
   args?: Record<string, unknown>;
   mcpApp?: Record<string, unknown>;
   artifact?: unknown;
+  transcript?: SubagentTranscriptEntry[];
 };
+
+function findToolCall(chat: ChatItem, toolCallId: string): ToolCallRecord | undefined {
+  for (const message of chat.messages) {
+    const toolCalls = (message as Message & { tool_calls?: ToolCallRecord[] }).tool_calls;
+    if (!Array.isArray(toolCalls)) continue;
+    const match = toolCalls.find((toolCall) => toolCall?.id === toolCallId);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+function hasArgs(args: Record<string, unknown> | undefined): boolean {
+  return args != null && Object.keys(args).length > 0;
+}
+
+function mergeStreamText(current: string, incoming: string, replace: boolean): string {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  if (!replace) return current + incoming;
+  if (incoming.startsWith(current)) return incoming;
+  if (current.startsWith(incoming)) return current;
+  return incoming;
+}
+
+function transcriptEntry(transcript: SubagentTranscriptEntry[], messageId: string): SubagentTranscriptEntry {
+  const existing = messageId ? transcript.find((entry) => entry.id === messageId) : transcript.at(-1);
+  if (existing) return existing;
+  const created: SubagentTranscriptEntry = { id: messageId || `sub-${transcript.length}`, content: '' };
+  transcript.push(created);
+  return created;
+}
 
 function deepClone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
@@ -127,15 +160,169 @@ const chatsSlice = createSlice({
             | (Message & { tool_calls?: unknown[] })
             | undefined;
           if (existing) {
-            const incomingTools = (message as { tool_calls?: unknown[] }).tool_calls;
-            const alreadyHasTools = Array.isArray(existing.tool_calls) && existing.tool_calls.length > 0;
-            if (Array.isArray(incomingTools) && incomingTools.length > 0 && !alreadyHasTools) {
-              existing.tool_calls = deepClone(incomingTools);
+            const incomingTools = (message as { tool_calls?: ToolCallRecord[] }).tool_calls;
+            const currentTools = existing.tool_calls as ToolCallRecord[] | undefined;
+            if (Array.isArray(incomingTools) && incomingTools.length > 0) {
+              if (!Array.isArray(currentTools) || currentTools.length === 0) {
+                existing.tool_calls = deepClone(incomingTools);
+              } else {
+                for (const incoming of incomingTools) {
+                  if (!incoming || typeof incoming !== 'object') continue;
+                  const match = incoming.id
+                    ? currentTools.find((tool) => tool.id === incoming.id)
+                    : undefined;
+                  if (!match) {
+                    currentTools.push(deepClone(incoming));
+                    continue;
+                  }
+                  const incomingArgsEmpty = incoming.args == null || Object.keys(incoming.args).length === 0;
+                  const matchArgsEmpty = match.args == null || Object.keys(match.args).length === 0;
+                  if (matchArgsEmpty && !incomingArgsEmpty) match.args = deepClone(incoming.args);
+                  if (match.content == null && incoming.content != null) match.content = incoming.content;
+                  if ((!match.transcript || match.transcript.length === 0)
+                    && incoming.transcript && incoming.transcript.length > 0) {
+                    match.transcript = deepClone(incoming.transcript);
+                  }
+                }
+              }
             }
             return;
           }
         }
         chat.messages.push(deepClone(message));
+      }
+    },
+    appendSubagentTranscript(
+      state,
+      action: PayloadAction<{
+        chatId: string;
+        toolCallId: string;
+        messageId?: string;
+        content?: string;
+        part?: 'thinking' | 'text';
+        toolCalls?: SubagentTranscriptTool[];
+        replace?: boolean;
+      }>,
+    ) {
+      const { chatId, toolCallId, messageId, content, part, toolCalls, replace } = action.payload;
+      const chat = state.chats.find((item) => item.id === chatId);
+      const parent = chat ? findToolCall(chat, toolCallId) : undefined;
+      if (!parent) return;
+      if (!Array.isArray(parent.transcript)) parent.transcript = [];
+      const entry = transcriptEntry(parent.transcript, messageId ?? '');
+      if (part === 'thinking') {
+        entry.thinking = mergeStreamText(entry.thinking ?? '', content ?? '', Boolean(replace));
+      } else if (content) {
+        entry.content = mergeStreamText(entry.content ?? '', content, Boolean(replace));
+      }
+      if (Array.isArray(toolCalls) && toolCalls.length > 0) {
+        if (!entry.tool_calls?.length) {
+          entry.tool_calls = deepClone(toolCalls);
+        } else {
+          for (const incoming of toolCalls) {
+            if (!incoming.id || !hasArgs(incoming.args)) continue;
+            const existing = entry.tool_calls.find((tool) => tool.id === incoming.id);
+            if (existing && !hasArgs(existing.args)) existing.args = deepClone(incoming.args);
+          }
+        }
+      }
+    },
+    attachSubagentTranscripts(
+      state,
+      action: PayloadAction<{
+        chatId: string;
+        transcripts: Array<{ delegation: string; entries: SubagentTranscriptEntry[] }>;
+      }>,
+    ) {
+      const { chatId, transcripts } = action.payload;
+      const chat = state.chats.find((item) => item.id === chatId);
+      if (!chat || transcripts.length === 0) return;
+      const cards: ToolCallRecord[] = [];
+      for (const message of chat.messages) {
+        const toolCalls = (message as Message & { tool_calls?: ToolCallRecord[] }).tool_calls;
+        if (!Array.isArray(toolCalls)) continue;
+        for (const toolCall of toolCalls) {
+          if (toolCall?.name && isSubAgentToolCall({ name: toolCall.name, args: toolCall.args })) cards.push(toolCall);
+        }
+      }
+      const thoughts = new Map<string, string>();
+      for (const message of chat.messages) {
+        const toolCalls = (message as Message & { tool_calls?: ToolCallRecord[] }).tool_calls;
+        if (!Array.isArray(toolCalls)) continue;
+        for (const toolCall of toolCalls) {
+          for (const entry of toolCall.transcript ?? []) {
+            if (entry.id && entry.thinking) thoughts.set(entry.id, entry.thinking);
+          }
+        }
+      }
+      const withThought = (entry: SubagentTranscriptEntry): SubagentTranscriptEntry => {
+        if (entry.thinking || !entry.id) return entry;
+        const thinking = thoughts.get(entry.id);
+        return thinking ? { ...entry, thinking } : entry;
+      };
+      const used = new Set<number>();
+      const claim = (card: ToolCallRecord, index: number) => {
+        used.add(index);
+        const saved = (transcripts[index]?.entries ?? []).map(withThought);
+        if (saved.length === 0) return;
+        const current = Array.isArray(card.transcript) ? card.transcript : [];
+        if (current.length === 0) {
+          card.transcript = deepClone(saved);
+          return;
+        }
+        const localById = new Map(
+          current.filter((entry) => entry.id).map((entry) => [entry.id as string, entry]),
+        );
+        const seen = new Set<string>();
+        const merged: SubagentTranscriptEntry[] = [];
+        for (const entry of saved) {
+          if (entry.id && localById.has(entry.id)) {
+            merged.push(localById.get(entry.id) as SubagentTranscriptEntry);
+            seen.add(entry.id);
+          } else {
+            merged.push(deepClone(entry));
+          }
+        }
+        for (const entry of current) {
+          if (!entry.id || !seen.has(entry.id)) merged.push(entry);
+        }
+        card.transcript = merged;
+      };
+      for (const card of cards) {
+        const delegation = extractDelegationText(card) ?? '';
+        const index = transcripts.findIndex((item, itemIndex) => !used.has(itemIndex) && item.delegation === delegation);
+        if (index !== -1) claim(card, index);
+      }
+      for (const card of cards) {
+        if (Array.isArray(card.transcript) && card.transcript.length > 0) continue;
+        const index = transcripts.findIndex((_item, itemIndex) => !used.has(itemIndex));
+        if (index !== -1) claim(card, index);
+      }
+    },
+    mergeSubagentToolResult(
+      state,
+      action: PayloadAction<{
+        chatId: string;
+        parentToolCallId: string;
+        toolCallId: string;
+        content: unknown;
+        status?: string;
+        mcpApp?: Record<string, unknown>;
+        artifact?: unknown;
+      }>,
+    ) {
+      const { chatId, parentToolCallId, toolCallId, content, status, mcpApp, artifact } = action.payload;
+      const chat = state.chats.find((item) => item.id === chatId);
+      const parent = chat ? findToolCall(chat, parentToolCallId) : undefined;
+      const match = parent?.transcript
+        ?.flatMap((entry) => entry.tool_calls ?? [])
+        .find((toolCall) => toolCall?.id === toolCallId);
+      if (!match) return;
+      match.content = content;
+      if (status) match.status = status;
+      if (artifact !== undefined) match.artifact = artifact;
+      if (mcpApp) {
+        match.mcpApp = withMcpAppArguments(mcpApp, match.args);
       }
     },
     updateLastMessageInChat(state, action: PayloadAction<{ chatId: string; content: string; part?: 'thinking' | 'text'; replace?: boolean }>) {
@@ -207,9 +394,18 @@ const chatsSlice = createSlice({
         const msg = message as Message & { tool_calls?: ToolCallRecord[] };
         if (!Array.isArray(msg.tool_calls)) continue;
         for (const tc of msg.tool_calls) {
-          if (tc && tc.content == null) {
+          if (!tc) continue;
+          if (tc.content == null) {
             tc.content = fallbackContent;
             tc.status = terminalStatus;
+          }
+          for (const entry of tc.transcript ?? []) {
+            for (const nested of entry.tool_calls ?? []) {
+              if (nested && nested.content == null) {
+                nested.content = fallbackContent;
+                nested.status = terminalStatus;
+              }
+            }
           }
         }
       }
@@ -323,6 +519,9 @@ export const {
   deleteChat,
   clearAllChats,
   appendMessageToChat,
+  appendSubagentTranscript,
+  attachSubagentTranscripts,
+  mergeSubagentToolResult,
   removeLastMessageFromChat,
   updateLastMessageInChat,
   mergeToolResult,

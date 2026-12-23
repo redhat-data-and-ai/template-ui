@@ -1,6 +1,34 @@
 import { ChatItem } from '../types/chat';
 import { scopedStorageKey } from '../lib/app-paths';
 
+function legacyChatsKey(): string | null {
+  const parts = globalThis.window?.location?.pathname?.split('/').filter(Boolean) ?? [];
+  if (parts.length < 2) return null;
+  return `dataverse-ai-chats:${parts[0]}/${parts[1]}`;
+}
+
+function chatHasTranscript(chat: ChatItem): boolean {
+  return (chat.messages ?? []).some((message) => {
+    const calls = (message as { tool_calls?: Array<{ transcript?: unknown }> }).tool_calls;
+    return Array.isArray(calls) && calls.some((call) => Array.isArray(call.transcript) && call.transcript.length > 0);
+  });
+}
+
+function parseStoredChats(raw: string | null): ChatItem[] {
+  if (!raw) return [];
+  const parsed = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return [];
+  return omitPrevProjectId(parsed)
+    .filter((chat) => chat.id && chat.title)
+    .map((chat) => ({
+      ...chat,
+      timestamp: new Date(chat.timestamp),
+      messages: chat.messages || [],
+      historicalActivities: chat.historicalActivities || {},
+      feedback: chat.feedback ?? {},
+    }));
+}
+
 function omitPrevProjectId(chats: ChatItem[]): ChatItem[] {
   return chats.map((chat) => {
     const copy = { ...chat } as ChatItem & { _prevProjectId?: unknown };
@@ -64,21 +92,29 @@ class ChatStorageService {
    */
   loadChats(): ChatItem[] {
     try {
-      const storedChats = localStorage.getItem(this.CHATS_STORAGE_KEY);
-      if (!storedChats) return [];
-
-      const parsedChats: ChatItem[] = JSON.parse(storedChats);
-      
-      // Validate and transform data
-      return omitPrevProjectId(parsedChats)
-        .filter(chat => chat.id && chat.title) // Filter invalid entries
-        .map(chat => ({
-          ...chat,
-          timestamp: new Date(chat.timestamp), // Convert string back to Date
-          messages: chat.messages || [],
-          historicalActivities: chat.historicalActivities || {},
-          feedback: chat.feedback ?? {},
-        }));
+      const current = parseStoredChats(localStorage.getItem(this.CHATS_STORAGE_KEY));
+      const legacyKey = legacyChatsKey();
+      let legacy: ChatItem[] = [];
+      if (legacyKey && legacyKey !== this.CHATS_STORAGE_KEY) {
+        try {
+          legacy = parseStoredChats(localStorage.getItem(legacyKey));
+        } catch {
+          legacy = [];
+        }
+      }
+      if (legacy.length === 0) return current;
+      const byId = new Map(current.map((chat) => [chat.id, chat]));
+      for (const old of legacy) {
+        const found = byId.get(old.id);
+        if (!found) {
+          byId.set(old.id, old);
+          continue;
+        }
+        if (!chatHasTranscript(found) && chatHasTranscript(old)) {
+          byId.set(old.id, { ...found, messages: old.messages });
+        }
+      }
+      return [...byId.values()];
     } catch (error) {
       console.error('Error loading chats from localStorage:', error);
       this.clearChats(); // Clear corrupted data
