@@ -775,13 +775,14 @@ describe("McpAppHost", () => {
     }, "private-scope");
   });
 
-  it("does not remount a refused lineage view as a generic app", () => {
-    const name = 'traverse_lineage_tool';
-    renderWithStore(<McpAppHostFromToolCall toolName={name}
-      mcpAppRaw={{ ...sampleApp, toolName: name, visibility: ['app'] }} />);
-    expect(screen.queryByTestId("mcp-app-host")).toBeNull();
-    expect(readMcpAppResourceMock).not.toHaveBeenCalled();
-  });
+  it.each(['traverse_lineage_tool', 'catalog_traverse_lineage_tool', 'legacy_traverse_lineage'])(
+    "does not remount a refused %s view as a generic app", name => {
+      renderWithStore(<McpAppHostFromToolCall toolName={name}
+        mcpAppRaw={{ ...sampleApp, toolName: name, visibility: ['app'] }} />);
+      expect(screen.queryByTestId("mcp-app-host")).toBeNull();
+      expect(readMcpAppResourceMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("accepts display requests only from this focused proxy and replies once to its exact origin", async () => {
     const changeMode = vi.fn(() => "fullscreen" as const);

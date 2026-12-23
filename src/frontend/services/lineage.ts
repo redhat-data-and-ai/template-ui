@@ -12,20 +12,31 @@ function record(raw: unknown): raw is Record<string, unknown> {
   return raw !== null && typeof raw === 'object' && !Array.isArray(raw);
 }
 
+const traversalNames = ['traverse_lineage_tool', 'traverse_lineage'] as const;
+
+// Older MCP App snapshots kept LangChain's server prefix. They still need
+// the restricted host, even if the descriptor is malformed or the read failed.
+function traversalName(name: unknown) {
+  if (typeof name !== 'string') return;
+  return traversalNames.find(tool => name === tool || name.endsWith(`_${tool}`));
+}
+
 export function isLineageTool(name: unknown) {
-  return name === 'traverse_lineage_tool' || name === 'traverse_lineage';
+  return traversalName(name) !== undefined;
 }
 
 /** Only examine the authenticated tool artifact, never assistant Markdown. */
 export function lineageResult(raw: unknown): LineageResult | undefined {
   if (!record(raw) || !record(raw.result) || raw.result.isError) return;
-  if (!isLineageTool(raw.toolName)) return;
+  const toolName = traversalName(raw.toolName);
+  // Only an exact server tool name may carry an interactive grant.
+  if (!toolName || (toolName !== raw.toolName && raw.lineageScope !== undefined)) return;
   if (typeof raw.server !== 'string' || !/^[\w.-]+$/.test(raw.server) || /^\.{1,2}$/.test(raw.server)) return;
   if (raw.visibility !== undefined && (!Array.isArray(raw.visibility) || !raw.visibility.includes('model'))) return;
   if (raw.lineageScope !== undefined && (typeof raw.lineageScope !== 'string' || !raw.lineageScope)) return;
   return {
     server: raw.server,
-    toolName: raw.toolName,
+    toolName,
     toolCallId: typeof raw.toolCallId === 'string' ? raw.toolCallId : undefined,
     resourceUri: typeof raw.resourceUri === 'string' && raw.resourceUri.startsWith('ui://') ? raw.resourceUri : undefined,
     lineageScope: typeof raw.lineageScope === 'string' ? raw.lineageScope : undefined,

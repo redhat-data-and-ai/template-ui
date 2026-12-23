@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { delegatedLineage, directLineage, expandLineage, lineageResult } from './lineage';
 import { callMcpAppTool, listMcpAppTools } from './mcp-apps-api';
 
@@ -46,6 +46,20 @@ describe('lineage artifacts', () => {
 
 describe('interactive reads', () => {
   beforeEach(() => { vi.resetAllMocks(); });
+
+  it.each(['traverse_lineage', 'traverse_lineage_tool'])(
+    'replays a prefixed %s widget read-only without upgrading its permissions', async toolName => {
+      const saved = { ...view, toolName: `old_catalog_${toolName}`, resourceUri: 'ui://catalog/lineage' };
+      expect(directLineage({ mcpApp: saved })).toBeUndefined();
+      const replay = directLineage({ mcpApp: { ...saved, lineageScope: undefined } });
+      assert.isDefined(replay);
+      expect(replay).toMatchObject({ toolName, result: view.result, resourceUri: saved.resourceUri });
+      expect(replay.lineageScope).toBeUndefined();
+      await expect(expandLineage(replay, 'a', 'UPSTREAM')).rejects.toThrow();
+      expect(listMcpAppTools).not.toHaveBeenCalled();
+      expect(callMcpAppTool).not.toHaveBeenCalled();
+    },
+  );
 
   it('resolves a paged schema and sends the scope separately from only applicable arguments', async () => {
     vi.mocked(listMcpAppTools).mockResolvedValueOnce({ tools: [], nextCursor: 'second' })
