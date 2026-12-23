@@ -649,6 +649,28 @@ describe('POST /api/proxy/agent/v1/stream', () => {
     expect(res.body).toContain('[DONE]');
   });
 
+  it('keeps the answer on an assistant message that also has a tool call', async () => {
+    const agentSSE =
+      'event: updates\ndata: {"model":{"messages":[{"type":"ai","id":"m1","content":"Past answer","additional_kwargs":{"reasoning_content":"Let me look"},"tool_calls":[{"id":"t1","name":"execute_sql","args":{}}]}]}}\n\n';
+
+    stubFetch(
+      okJson({ thread_id: 'th1' }),
+      makeSSEResponse(agentSSE),
+      okJson({ messages: [], tasks: [] }),
+    );
+
+    const server = await buildTestServer();
+    const res = await server.inject({
+      method: 'POST',
+      url: '/api/proxy/agent/v1/stream',
+      payload: { message: 'hello', thread_id: 'th1', user_id: 'u1' },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('Past answer');
+    expect(res.body).toContain('Let me look');
+  });
+
   it('forwards dummy-session username as X-User-ID and run config user_id', async () => {
     const agentSSE =
       `event: messages/partial\ndata: [{"type":"ai","content":"Hello"}]\n\n`;
@@ -859,5 +881,37 @@ describe('interrupt identity transport', () => {
     const runCall = mock.mock.calls.find(([url])=>String(url).endsWith('/runs/stream'))!;
     expect(JSON.parse(runCall[1].body).command).toEqual({resume});
     await server.close();
+  });
+
+  it('gives a resume the long stream time limit and keeps a short limit for a new message', async () => {
+    const timeouts: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      timeouts.push(ms);
+      return new AbortController().signal;
+    });
+    try {
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const resumeServer = await buildTestServer();
+      await resumeServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { resume: true, message: { ['a'.repeat(32)]: { decisions: [{ type: 'approve' }] } }, thread_id: 'keyed-resume' },
+      });
+      expect(timeouts[0]).toBeGreaterThanOrEqual(300_000);
+      expect(timeouts).toContain(1_800_000);
+      await resumeServer.close();
+
+      timeouts.length = 0;
+      stubFetch(okJson({}), makeSSEResponse(''), okJson({ tasks: [] }));
+      const messageServer = await buildTestServer();
+      await messageServer.inject({
+        method: 'POST', url: '/api/proxy/agent/v1/stream',
+        payload: { message: 'hello', thread_id: 'th1', user_id: 'u1' },
+      });
+      expect(timeouts[0]).toBe(30_000);
+      expect(timeouts).toContain(1_800_000);
+      await messageServer.close();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });

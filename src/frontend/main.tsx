@@ -2,8 +2,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { Provider } from 'react-redux';
-import { store } from './redux/store';
-import App from './App';
 import { getAppBasePath } from './lib/app-paths';
 
 import '@patternfly/patternfly/patternfly.css';
@@ -60,6 +58,10 @@ async function boot() {
   }
   (window as any).USER_DATA = sessionUser;
 
+  const [{ store }, { default: App }] = await Promise.all([
+    import('./redux/store'),
+    import('./App'),
+  ]);
   createRoot(rootEl).render(
     <StrictMode>
       <BrowserRouter basename={getAppBasePath()}>

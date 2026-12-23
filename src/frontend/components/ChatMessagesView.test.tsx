@@ -4,7 +4,7 @@ import { render, screen, act, fireEvent, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import type { Message } from '@langchain/langgraph-sdk';
-import { ChatMessagesView } from './ChatMessagesView';
+import { ChatMessagesView, buildTurnSegments } from './ChatMessagesView';
 import chatsReducer from '../redux/slices/chats';
 import configReducer from '../redux/slices/config';
 import personalizationReducer from '../redux/slices/personalization';
@@ -258,6 +258,62 @@ describe('ChatMessagesView — explicit interrupt ownership', () => {
     expect(screen.queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument();
   });
 
+  it('puts a subagent tool approval inside that subagent card', () => {
+    const onResume = vi.fn();
+    const message = { type: 'ai', id: 'parent', content: '', tool_calls: [{
+      id: 'task', name: 'task', args: { subagent_type: 'researcher' },
+      transcript: [{ id: 'sub-1', tool_calls: [{ id: 'lookup-1', name: 'lookup_records', args: { query: 'example' } }] }],
+    }] } as unknown as Message;
+    const interrupt = { id: 'inner', resumable: true, value: {
+      action_requests: [{ name: 'lookup_records', args: { query: 'example' } }], review_configs: [],
+    } };
+    const { container } = render(<Provider store={makeStore()}><ChatMessagesView {...makeBaseProps({
+      messages: [message], pendingInterrupts: [interrupt], onInterruptResume: onResume,
+    })} /></Provider>);
+    const card = screen.getByRole('button', { name: /researcher/i }).closest('.shadow-card') as HTMLElement;
+    const approve = within(card).getByRole('button', { name: /^Approve/ });
+    expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(1);
+    expect(container.querySelectorAll('[data-interrupt-id="inner"]')).toHaveLength(0);
+    fireEvent.click(approve);
+    expect(onResume).toHaveBeenCalledExactlyOnceWith([{ type: 'approve' }], 'inner');
+  });
+
+  it('puts an unmatched subagent approval inside the one working card', () => {
+    const message = { type: 'ai', id: 'parent', content: '', tool_calls: [{
+      id: 'task', name: 'task', args: { subagent_type: 'initiative-scoring' },
+      transcript: [{ id: 'sub-1', tool_calls: [{ id: 'sql-1', name: 'execute_sql', args: { sql: 'select 1' } }] }],
+    }] } as unknown as Message;
+    const interrupt = { id: 'inner', resumable: true, value: {
+      action_requests: [{ name: 'execute_sql', args: { sql: 'select distinct region' } }], review_configs: [],
+    } };
+    render(<Provider store={makeStore()}><ChatMessagesView {...makeBaseProps({
+      messages: [message], pendingInterrupts: [interrupt], onInterruptResume: vi.fn(),
+    })} /></Provider>);
+    const card = screen.getByRole('button', { name: /initiative-scoring/i }).closest('.shadow-card') as HTMLElement;
+    expect(within(card).getByRole('button', { name: /^Approve/ })).toBeInTheDocument();
+    expect(within(card).getByText(/select distinct region/)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(1);
+  });
+
+  it('keeps an approval under the conversation when two subagent cards match', () => {
+    const tool = { name: 'lookup_records', args: { query: 'example' } };
+    const message = { type: 'ai', id: 'parent', content: '', tool_calls: [
+      { id: 'task-a', name: 'task', args: { subagent_type: 'researcher' }, transcript: [{ id: 'a', tool_calls: [{ ...tool, id: 'lookup-a' }] }] },
+      { id: 'task-b', name: 'task', args: { subagent_type: 'analyst' }, transcript: [{ id: 'b', tool_calls: [{ ...tool, id: 'lookup-b' }] }] },
+    ] } as unknown as Message;
+    const interrupt = { id: 'inner', resumable: true, value: {
+      action_requests: [{ name: 'lookup_records', args: { query: 'example' } }], review_configs: [],
+    } };
+    render(<Provider store={makeStore()}><ChatMessagesView {...makeBaseProps({
+      messages: [message], pendingInterrupts: [interrupt], onInterruptResume: vi.fn(),
+    })} /></Provider>);
+    for (const name of [/researcher/i, /analyst/i]) {
+      const card = screen.getByRole('button', { name }).closest('.shadow-card') as HTMLElement;
+      expect(within(card).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument();
+    }
+    expect(screen.getAllByRole('button', { name: /^Approve/ })).toHaveLength(1);
+  });
+
   it('submits the owning ID for identical tool names with different arguments', () => {
     const onResume=vi.fn();
     const a={id:'a',resumable:true,value:{action_requests:[{name:'same_tool',args:{target:'A'}}],review_configs:[]}};
@@ -492,5 +548,42 @@ describe('ChatMessagesView — clarifying question placement', () => {
 
     expect(screen.queryByText('No preference. Continue with the most reasonable choice.')).not.toBeInTheDocument();
     expect(screen.getByText('kg')).toBeInTheDocument();
+  });
+});
+
+describe('buildTurnSegments', () => {
+  it('keeps the thought when a later tool update has none', () => {
+    const messages = [
+      {
+        type: 'ai',
+        id: 'm1',
+        content: '',
+        tool_calls: [{
+          id: 'task-1',
+          name: 'task',
+          args: { subagent_type: 'initiative-scoring' },
+          transcript: [{ id: 'note', thinking: 'Let me look', content: 'Checking' }],
+        }],
+      },
+      {
+        type: 'ai',
+        id: 'm2',
+        content: '',
+        tool_calls: [{
+          id: 'task-1',
+          name: 'task',
+          args: { subagent_type: 'initiative-scoring' },
+          transcript: [{ id: 'note', content: 'Checking', tool_calls: [{ id: 'sql-1', name: 'execute_sql' }] }],
+        }],
+      },
+    ] as Message[];
+
+    const tools = buildTurnSegments(messages).flatMap((segment) => (
+      segment.type === 'thought' ? segment.items.flatMap((item) => item.kind === 'tools' ? item.tools : []) : []
+    ));
+    const transcript = tools[0]?.transcript as Array<{ thinking?: string; tool_calls?: unknown[] }>;
+
+    expect(transcript[0].thinking).toBe('Let me look');
+    expect(transcript[0].tool_calls).toHaveLength(1);
   });
 });

@@ -2,9 +2,9 @@ import type { Message } from '@langchain/langgraph-sdk';
 import type { HITLInterruptValue } from '@/types/deep-agent';
 
 export type SSEChunk =
-  | { type: 'token'; content: string; chunk_id: number; message_id?: string; part?: 'thinking' | 'text'; replace?: boolean }
+  | { type: 'token'; content: string; chunk_id: number; message_id?: string; part?: 'thinking' | 'text'; replace?: boolean; subagent_tool_call_id?: string }
   | { type: 'draft_discard'; chunk_id: number }
-  | { type: 'message'; content: Message; chunk_id: number }
+  | { type: 'message'; content: Message; chunk_id: number; subagent_tool_call_id?: string }
   | { type: 'interrupt'; content: { id?: string; value: HITLInterruptValue | string; resumable: boolean }; chunk_id: number };
 
 export type McpStatusData = {
@@ -27,6 +27,12 @@ export type SSEEvent =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function subagentToolCallId(parsed: Record<string, unknown>): string | undefined {
+  return typeof parsed.subagent_tool_call_id === 'string' && parsed.subagent_tool_call_id
+    ? parsed.subagent_tool_call_id
+    : undefined;
 }
 
 /** Parse `data:` payload into an SSEChunk or null if invalid. */
@@ -52,7 +58,15 @@ function parseSSEChunkPayload(parsed: unknown): SSEChunk | null {
     const msgId = typeof parsed.message_id === 'string' ? parsed.message_id : undefined;
     const part = parsed.part === 'thinking' || parsed.part === 'text' ? parsed.part : undefined;
     const replace = parsed.replace === true ? true : undefined;
-    return { type: 'token', content: contentUnknown, chunk_id: chunkIdRaw, message_id: msgId, part, replace };
+    const toolCallId = subagentToolCallId(parsed);
+    return {
+      type: 'token',
+      content: contentUnknown,
+      chunk_id: chunkIdRaw,
+      message_id: msgId,
+      part, replace,
+      ...(toolCallId ? { subagent_tool_call_id: toolCallId } : {}),
+    };
   }
 
   if (type === 'interrupt') {
@@ -80,10 +94,12 @@ function parseSSEChunkPayload(parsed: unknown): SSEChunk | null {
     return null;
   }
 
+  const toolCallId = subagentToolCallId(parsed);
   return {
     type: 'message',
     content: contentUnknown as Message,
     chunk_id: chunkIdRaw,
+    ...(toolCallId ? { subagent_tool_call_id: toolCallId } : {}),
   };
 }
 
