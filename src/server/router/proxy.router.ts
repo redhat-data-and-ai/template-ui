@@ -117,6 +117,10 @@ function buildToolMessageContent(msg: Record<string, any>): Record<string, unkno
   if (typeof mcpServer === 'string' && mcpServer.length > 0) {
     content.mcp_server = mcpServer;
   }
+  const citation = msg.additional_kwargs?.citation ?? msg.citation;
+  if (citation != null) {
+    content.citation = citation;
+  }
   if (msg.artifact != null) {
     content.artifact = msg.artifact;
   }

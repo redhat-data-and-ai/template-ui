@@ -255,6 +255,38 @@ describe('agent-rest', () => {
       expect((msgs[0] as any).tool_calls[0].mcp_server).toBe('unstructured-mcp');
     });
 
+    it('keeps citation pictures recorded on a reloaded tool result', async () => {
+      const citation = {
+        _meta: { 'example.com/type': 'citation' },
+        content: [{ type: 'image', data: 'abc', mimeType: 'image/png' }],
+      };
+      vi.mocked(authenticatedFetch).mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            values: {
+              messages: [
+                {
+                  type: 'ai',
+                  content: '',
+                  tool_calls: [{ id: 'tc1', name: 'page-image', args: {} }],
+                },
+                {
+                  type: 'tool',
+                  content: 'summary',
+                  tool_call_id: 'tc1',
+                  additional_kwargs: { citation },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      const msgs = await getThreadState('t1');
+      expect((msgs[0] as any).tool_calls[0].citation).toEqual(citation);
+    });
+
     it('keeps think tags inside a tool result', async () => {
       vi.mocked(authenticatedFetch).mockResolvedValue(
         new Response(

@@ -32,6 +32,22 @@ describe('buildToolMessageContent', () => {
     expect(content.mcp_server).toBe('unstructured-mcp');
   });
 
+  it('forwards citation pictures recorded on the tool result', () => {
+    const citation = {
+      _meta: { 'example.com/type': 'citation' },
+      content: [{ type: 'image', data: 'abc', mimeType: 'image/png' }],
+    };
+    const content = buildToolMessageContent({
+      type: 'tool',
+      content: 'summary',
+      tool_call_id: 'call_5',
+      name: 'page-image',
+      additional_kwargs: { citation },
+    });
+
+    expect(content.citation).toEqual(citation);
+  });
+
   it('omits status when the tool result carries none', () => {
     const content = buildToolMessageContent({
       type: 'tool',

@@ -628,6 +628,7 @@ export function useStreamingAPI(threadId: string) {
                     mcpApp: (m as { mcpApp?: Record<string, unknown> }).mcpApp,
                     artifact: (m as { artifact?: unknown }).artifact,
                     mcp_server: (m as { mcp_server?: string }).mcp_server,
+                    citation: (m as { citation?: unknown }).citation,
                   }),
                 );
                 dispatch(
@@ -1184,6 +1185,7 @@ export function useStreamingAPI(threadId: string) {
                   mcpApp: (m as { mcpApp?: Record<string, unknown> }).mcpApp,
                   artifact: (m as { artifact?: unknown }).artifact,
                   mcp_server: (m as { mcp_server?: string }).mcp_server,
+                  citation: (m as { citation?: unknown }).citation,
                 }),
               );
               dispatch(updateStreamingState({ chatId: threadId, state: { activeSubAgent: null } }));

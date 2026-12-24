@@ -25,6 +25,7 @@ type TestToolCall = {
   args: Record<string, unknown>;
   content?: string;
   mcp_server?: string;
+  citation?: unknown;
 };
 type TestMessage = {
   type: 'ai' | 'human';
@@ -216,6 +217,29 @@ describe('chats slice — mergeToolResult', () => {
     }));
 
     expect((s.chats[0].messages[0] as TestMessage).tool_calls![0].mcp_server).toBe('unstructured-mcp');
+  });
+
+  it('keeps citation pictures on the tool result', () => {
+    const citation = {
+      _meta: { 'example.com/type': 'citation' },
+      content: [{ type: 'image', data: 'abc', mimeType: 'image/png' }],
+    };
+    let s = chatsReducer(initialState(), addChat(makeChat('c1')));
+    const msg: TestMessage = {
+      type: 'ai',
+      content: '',
+      tool_calls: [{ id: 'tc-1', name: 'page-image', args: {} }],
+      id: 'm1',
+    };
+    s = chatsReducer(s, appendMessageToChat({ chatId: 'c1', message: asMsg(msg) }));
+    s = chatsReducer(s, mergeToolResult({
+      chatId: 'c1',
+      toolCallId: 'tc-1',
+      content: 'summary',
+      citation,
+    }));
+
+    expect((s.chats[0].messages[0] as TestMessage).tool_calls![0].citation).toEqual(citation);
   });
 
   it('is a no-op when the tool_call_id is not found', () => {

@@ -1,100 +1,143 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BookOpen, ChevronRight, FileText } from "lucide-react";
-import { citationTurns, type DocumentReference } from "../lib/document-references";
-import { rememberChatServers, serversFromMessages } from "../lib/processed-document";
+import { createPortal } from "react-dom";
+import { BookOpen, ChevronLeft, ChevronRight, FileText, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { citationCards, lastTurnId, messagesForTurn, turnIdsWithCitations, type CitationCard } from "../lib/citation-mark";
 import { DocumentOpenContext } from "./document-open-context";
-import { SourceDocumentViewer } from "./SourceDocumentViewer";
 
-function messagesForTurn(messages: readonly unknown[], turnId: string | null): readonly unknown[] {
-  const starts: number[] = [];
-  messages.forEach((message, index) => {
-    const human = Boolean(message) && typeof message === "object" && String((message as { type?: unknown }).type).toLowerCase() === "human";
-    if (human) starts.push(index);
-  });
-  const slices = starts.length > 0
-    ? starts.map((start, index) => {
-      const human = messages[start] as { id?: unknown };
-      const id = typeof human?.id === "string" && human.id.length > 0 ? human.id : `turn-${start}`;
-      return { id, start, end: starts[index + 1] ?? messages.length };
-    })
-    : (messages.length > 0 ? [{ id: "turn-0", start: 0, end: messages.length }] : []);
-  const open = slices.find((slice) => slice.id === turnId) ?? slices[slices.length - 1];
-  return open ? messages.slice(open.start, open.end) : [];
+function questionOf(messages: readonly unknown[]): string {
+  const first = messages[0] as { type?: unknown; content?: unknown } | undefined;
+  if (!first || String(first.type).toLowerCase() !== "human") return "";
+  const text = typeof first.content === "string" ? first.content : "";
+  const line = text.split("\n").map((part) => part.trim()).find(Boolean) ?? "";
+  return line.length <= 80 ? line : `${line.slice(0, 77)}...`;
 }
 
-function pageLabel(pages: number[]): string {
-  if (pages.length === 0) return "";
-  return `p. ${pages.join(", ")}`;
+type PicturePage = { title: string; page: number | null; image: CitationCard["images"][number] };
+
+function picturePages(cards: CitationCard[]): PicturePage[] {
+  return cards.flatMap((card) => card.images.map((image) => ({ title: card.title, page: card.page, image })));
 }
 
-export function ReferencesRail({
-  references,
-  question,
-  activeFileId,
-  expanded,
-  onExpandedChange,
-  onOpen,
+function ViewerToolbar({
+  title,
+  pageLabel,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onReset,
+  onPrev,
+  onNext,
+  canPrev,
+  canNext,
+  showNav,
+  onClose,
 }: {
-  references: DocumentReference[];
-  question?: string;
-  activeFileId: string | null;
-  expanded: boolean;
-  onExpandedChange: (expanded: boolean) => void;
-  onOpen: (fileId: string) => void;
+  title: string;
+  pageLabel: string;
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onReset: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+  canPrev: boolean;
+  canNext: boolean;
+  showNav: boolean;
+  onClose: () => void;
 }) {
-  if (references.length === 0) return null;
-  if (!expanded) {
-    return (
-      <button
-        type="button"
-        aria-label="References"
-        onClick={() => onExpandedChange(true)}
-        className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-3 border-l border-border bg-card"
-      >
-        <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
-        <span className="text-xs font-semibold tracking-wide text-foreground" style={{ writingMode: "vertical-rl" }}>
-          References
-        </span>
-        <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-bold text-primary">{references.length}</span>
-      </button>
-    );
-  }
   return (
-    <aside aria-label="References" className="flex h-full w-80 shrink-0 flex-col border-l border-border bg-background">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+    <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <FileText className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-            <span className="text-sm font-semibold text-foreground">References</span>
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{references.length}</span>
-          </div>
-          {question ? <p className="mt-0.5 truncate pl-6 text-xs text-muted-foreground">{question}</p> : null}
+          <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+          <p className="text-xs text-muted-foreground">{pageLabel}</p>
         </div>
-        <button type="button" onClick={() => onExpandedChange(false)} aria-label="Hide references" className="rounded-md p-1 hover:bg-muted">
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
+      </div>
+      <div className="flex items-center gap-1">
+        {showNav ? (
+          <>
+            <button type="button" onClick={onPrev} disabled={!canPrev} className="rounded-md p-1.5 hover:bg-muted disabled:opacity-30" aria-label="Previous page">
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" onClick={onNext} disabled={!canNext} className="rounded-md p-1.5 hover:bg-muted disabled:opacity-30" aria-label="Next page">
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <div className="mx-2 h-5 w-px bg-border" />
+          </>
+        ) : null}
+        <button type="button" onClick={onZoomOut} className="rounded-md p-1.5 hover:bg-muted" aria-label="Zoom out">
+          <ZoomOut className="h-4 w-4" />
+        </button>
+        <span className="w-12 text-center text-xs text-muted-foreground">{Math.round(zoom * 100)}%</span>
+        <button type="button" onClick={onZoomIn} className="rounded-md p-1.5 hover:bg-muted" aria-label="Zoom in">
+          <ZoomIn className="h-4 w-4" />
+        </button>
+        <button type="button" onClick={onReset} className="rounded-md p-1.5 hover:bg-muted" aria-label="Reset zoom">
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
+        <div className="mx-2 h-5 w-px bg-border" />
+        <button type="button" onClick={onClose} className="rounded-md p-1.5 hover:bg-muted" aria-label="Close document">
+          <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="flex-1 space-y-2 overflow-auto p-2">
-        {references.map((reference) => (
-          <button
-            key={reference.fileId}
-            type="button"
-            onClick={() => onOpen(reference.fileId)}
-            className={`w-full rounded-lg border px-3 py-2 text-left hover:bg-muted/40 ${reference.fileId === activeFileId ? "border-primary bg-primary/5" : "border-border bg-card"}`}
-          >
-            <span className="flex items-start gap-2">
-              <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-foreground">{reference.title}</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {[reference.pipeline, pageLabel(reference.pages)].filter(Boolean).join(", ")}
-                </span>
-              </span>
-            </span>
-          </button>
-        ))}
+    </div>
+  );
+}
+
+function PictureView({
+  pages,
+  index,
+  onIndex,
+  onClose,
+}: {
+  pages: PicturePage[];
+  index: number;
+  onIndex: (next: number) => void;
+  onClose: () => void;
+}) {
+  const [zoom, setZoom] = useState(1);
+  const current = pages[index];
+  const pageLabel = current?.page != null ? `Page ${current.page} · ${index + 1} of ${pages.length}` : `${index + 1} of ${pages.length}`;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowRight") onIndex(Math.min(index + 1, pages.length - 1));
+      if (event.key === "ArrowLeft") onIndex(Math.max(index - 1, 0));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, onIndex, pages.length]);
+
+  if (!current) return null;
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={current.title} className="fixed inset-0 z-[500] flex flex-col bg-background/95 backdrop-blur-sm outline-none">
+      <ViewerToolbar
+        title={current.title}
+        pageLabel={pageLabel}
+        zoom={zoom}
+        onZoomIn={() => setZoom((value) => Math.min(value + 0.25, 3))}
+        onZoomOut={() => setZoom((value) => Math.max(value - 0.25, 0.5))}
+        onReset={() => setZoom(1)}
+        onPrev={() => onIndex(Math.max(index - 1, 0))}
+        onNext={() => onIndex(Math.min(index + 1, pages.length - 1))}
+        canPrev={index > 0}
+        canNext={index < pages.length - 1}
+        showNav={pages.length > 1}
+        onClose={onClose}
+      />
+      <div className="flex flex-1 justify-center overflow-auto bg-neutral-900/50 p-6">
+        <div style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}>
+          <img
+            src={`data:${current.image.mimeType};base64,${current.image.data}`}
+            alt={`${current.title} page`}
+            className="bg-white shadow-2xl"
+            style={{ width: "850px" }}
+          />
+        </div>
       </div>
-    </aside>
+    </div>,
+    document.body,
   );
 }
 
@@ -105,84 +148,89 @@ export function DocumentChrome({
   messages: readonly unknown[];
   children: ReactNode;
 }) {
-  const turns = useMemo(() => citationTurns(messages), [messages]);
-  const latestId = turns[turns.length - 1]?.id ?? null;
+  const citedIds = useMemo(() => turnIdsWithCitations(messages), [messages]);
+  const latestId = useMemo(() => lastTurnId(messages), [messages]);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [openDoc, setOpenDoc] = useState<{ fileId: string; href?: string } | null>(null);
-  const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  const [railExpanded, setRailExpanded] = useState(true);
-  const [recordedServers, setRecordedServers] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(true);
   const latestSeen = useRef<string | null>(null);
-  const openTurn = turns.find((turn) => turn.id === openId) ?? turns[turns.length - 1];
-  const references = openTurn?.references ?? [];
-  const turnMessages = useMemo(() => messagesForTurn(messages, openTurn?.id ?? null), [messages, openTurn?.id]);
-  useEffect(() => {
-    const servers = serversFromMessages(turnMessages);
-    rememberChatServers(servers);
-    setRecordedServers(servers);
-  }, [turnMessages]);
+  const openTurnId = openId && citedIds.has(openId) ? openId : latestId;
+  const turnMessages = useMemo(() => messagesForTurn(messages, openTurnId), [messages, openTurnId]);
+  const cards = useMemo(() => citationCards(turnMessages), [turnMessages]);
+  const pages = useMemo(() => picturePages(cards), [cards]);
+  const [index, setIndex] = useState<number | null>(null);
+  const question = questionOf(turnMessages);
+
   useEffect(() => {
     if (latestId === latestSeen.current) return;
     latestSeen.current = latestId;
     setOpenId(latestId);
-    setOpenDoc(null);
-    setActiveFileId(null);
+    setIndex(null);
   }, [latestId]);
-  const openDocument = useCallback((fileId: string, href?: string) => {
-    const chunkId = href?.trim() ?? "";
-    const exact = chunkId
-      ? turns.find((turn) => turn.references.some((reference) => reference.passages.some((passage) => passage.chunkId === chunkId)))
-      : undefined;
-    const byFile = turns.find((turn) => turn.references.some((reference) => reference.fileId === fileId));
-    const inOpenTurn = turns.find((turn) => turn.id === openId && turn.references.some((reference) => reference.fileId === fileId));
-    const turn = exact ?? inOpenTurn ?? byFile;
-    if (turn) setOpenId(turn.id);
-    setRailExpanded(true);
-    setOpenDoc({ fileId, href });
-    setActiveFileId(fileId);
-  }, [turns, openId]);
+
   const selectTurn = useCallback((turnId: string) => {
     setOpenId(turnId);
-    setRailExpanded(true);
-    setOpenDoc(null);
-    setActiveFileId(null);
+    setExpanded(true);
+    setIndex(null);
   }, []);
-  const hasReference = useCallback((fileId: string) => (
-    turns.some((turn) => turn.references.some((reference) => (
-      reference.fileId === fileId && reference.passages.some((passage) => passage.chunkId || passage.text)
-    )))
-  ), [turns]);
-  const showFile = useCallback((fileId: string) => setActiveFileId(fileId), []);
-  const documentActions = useMemo(() => ({ openDocument, selectTurn, hasReference }), [openDocument, selectTurn, hasReference]);
+  const actions = useMemo(() => ({ selectTurn }), [selectTurn]);
+
   return (
-    <DocumentOpenContext.Provider value={documentActions}>
+    <DocumentOpenContext.Provider value={actions}>
       <div className="flex h-full min-h-0 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
-        {references.length > 0 ? (
-          <ReferencesRail
-            references={references}
-            question={openTurn?.question}
-            activeFileId={activeFileId}
-            expanded={railExpanded}
-            onExpandedChange={setRailExpanded}
-            onOpen={openDocument}
-          />
+        {cards.length > 0 && !expanded ? (
+          <button
+            type="button"
+            aria-label="References"
+            onClick={() => setExpanded(true)}
+            className="flex h-full w-11 shrink-0 flex-col items-center justify-center gap-3 border-l border-border bg-card"
+          >
+            <BookOpen className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span className="text-xs font-semibold tracking-wide text-foreground" style={{ writingMode: "vertical-rl" }}>
+              References
+            </span>
+            <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-bold text-primary">{cards.length}</span>
+          </button>
+        ) : null}
+        {cards.length > 0 && expanded ? (
+          <aside aria-label="References" className="flex h-full w-80 shrink-0 flex-col border-l border-border bg-background">
+            <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="text-sm font-semibold text-foreground">References</span>
+                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{cards.length}</span>
+                </div>
+                {question ? <p className="mt-0.5 truncate pl-6 text-xs text-muted-foreground">{question}</p> : null}
+              </div>
+              <button type="button" onClick={() => setExpanded(false)} aria-label="Hide references" className="rounded-md p-1 hover:bg-muted">
+                <ChevronRight className="h-4 w-4 text-muted-foreground" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-auto p-2">
+              {cards.map((card, cardIndex) => (
+                <button
+                  key={`${card.title}-${cardIndex}`}
+                  type="button"
+                  onClick={() => setIndex(cards.slice(0, cardIndex).reduce((count, item) => count + item.images.length, 0))}
+                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-left hover:bg-muted/40"
+                >
+                  <span className="flex items-start gap-2">
+                    <FileText className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-foreground">{card.title}</span>
+                      {card.page != null ? <span className="mt-0.5 block text-xs text-muted-foreground">p. {card.page}</span> : null}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </aside>
+        ) : null}
+        {index != null && pages[index] ? (
+          <PictureView pages={pages} index={index} onIndex={setIndex} onClose={() => setIndex(null)} />
         ) : null}
       </div>
-      {openDoc && references.length > 0 ? (
-        <SourceDocumentViewer
-          fileId={openDoc.fileId}
-          href={openDoc.href}
-          references={references}
-          serverKnown={recordedServers.length > 0}
-          onClose={() => {
-            setOpenDoc(null);
-            setActiveFileId(null);
-          }}
-          onActiveFile={showFile}
-          onOpenDocument={openDocument}
-        />
-      ) : null}
     </DocumentOpenContext.Provider>
   );
 }

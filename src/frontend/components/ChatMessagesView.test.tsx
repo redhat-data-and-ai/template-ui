@@ -76,39 +76,229 @@ describe('ChatMessagesView — thoughts', () => {
 describe('ChatMessagesView — citations for one question', () => {
   it('shows an older answer when its Citations button is clicked', () => {
     const store = makeStore();
-    const chunk = (fileId: string, text: string) => ({
-      type: 'ai',
-      id: `ai-${fileId}`,
-      content: 'Answer',
-      tool_calls: [{
-        name: 'get_chunks_for_embeddings',
-        content: `Found 1 chunks for query in pipeline "analyzeproductrhel":\n${JSON.stringify([{
-          file_id: fileId,
-          chunk_id: `pipelines/${fileId}.pdf#1`,
-          chunk_text: text,
-          regions: [{ pageNo: 1 }],
-        }])}\n`,
-      }],
-    }) as unknown as Message;
+    const chunk = (fileId: string, title: string, data: string) => {
+      const chunkId = `pipelines/${fileId}.pdf#1`;
+      return {
+        type: 'ai',
+        id: `ai-${fileId}`,
+        content: 'Answer',
+        tool_calls: [
+          {
+            name: 'search',
+            content: `Found 1 chunks for query in pipeline "docs":\n${JSON.stringify([{
+              file_id: fileId,
+              chunk_id: chunkId,
+              chunk_text: title,
+              regions: [{ pageNo: 6 }],
+            }])}\n`,
+          },
+          {
+            name: 'page-image',
+            citation: {
+              _meta: { 'example.com/type': 'citation' },
+              content: [
+                { type: 'text', text: `Citation for chunk "${chunkId}"` },
+                { type: 'image', data, mimeType: 'image/png' },
+              ],
+            },
+          },
+        ],
+      } as unknown as Message;
+    };
     render(
       <Provider store={store}>
         <ChatMessagesView {...makeBaseProps({ messages: [
           { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
-          chunk('doc-1', 'First document'),
+          chunk('doc-1', 'First document', 'first-picture'),
           { type: 'human', id: 'q2', content: 'What about edge?' } as unknown as Message,
-          chunk('doc-2', 'Second document'),
+          chunk('doc-2', 'Second document', 'second-picture'),
         ] })} />
       </Provider>,
     );
     const rail = screen.getByRole('complementary', { name: 'References' });
-    expect(within(rail).getByText('Second document')).toBeInTheDocument();
+    fireEvent.click(within(rail).getByRole('button', { name: /Second document/ }));
+    expect(screen.getByRole('img', { name: 'Second document page' })).toHaveAttribute('src', 'data:image/png;base64,second-picture');
+    fireEvent.click(screen.getByRole('button', { name: 'Close document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Hide references' }));
     expect(screen.queryByRole('complementary', { name: 'References' })).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: 'Citations' })[0]);
     const older = screen.getByRole('complementary', { name: 'References' });
-    expect(within(older).getByText('First document')).toBeInTheDocument();
+    expect(within(older).getByRole('button', { name: /First document/ })).toBeInTheDocument();
     expect(within(older).getByText('What is the RHEL plan?')).toBeInTheDocument();
-    expect(within(older).queryByText('Second document')).toBeNull();
+    expect(within(older).queryByRole('button', { name: /Second document/ })).toBeNull();
+  });
+
+  it('hides the sidebar when the newest question has no citation', () => {
+    const store = makeStore();
+    const chunkId = 'pipelines/doc-1.pdf#1';
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
+          {
+            type: 'ai',
+            id: 'ai-cited',
+            content: 'Answer',
+            tool_calls: [
+              {
+                name: 'search',
+                content: `Found 1 chunks for query in pipeline "docs":\n${JSON.stringify([{
+                  file_id: 'doc-1',
+                  chunk_id: chunkId,
+                  chunk_text: 'First document',
+                  regions: [{ pageNo: 6 }],
+                }])}\n`,
+              },
+              {
+                name: 'page-image',
+                citation: {
+                  _meta: { 'example.com/type': 'citation' },
+                  content: [
+                    { type: 'text', text: `Citation for chunk "${chunkId}"` },
+                    { type: 'image', data: 'first-picture', mimeType: 'image/png' },
+                  ],
+                },
+              },
+            ],
+          } as unknown as Message,
+          { type: 'human', id: 'q2', content: 'What is the weather?' } as unknown as Message,
+          { type: 'ai', id: 'ai-plain', content: 'It is sunny.' } as unknown as Message,
+        ] })} />
+      </Provider>,
+    );
+    expect(screen.queryByRole('complementary', { name: 'References' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Citations' }));
+    expect(within(screen.getByRole('complementary', { name: 'References' })).getByRole('button', { name: /First document/ })).toBeInTheDocument();
+  });
+
+  it('leaves a tool result without the citation mark out of the sidebar', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
+          {
+            type: 'ai',
+            id: 'ai-plain',
+            content: 'Answer',
+            tool_calls: [{
+              name: 'page-image',
+              citation: {
+                _meta: { label: 'citation' },
+                content: [{ type: 'image', data: 'ignored', mimeType: 'image/png' }],
+              },
+            }],
+          } as unknown as Message,
+        ] })} />
+      </Provider>,
+    );
+    expect(screen.queryByRole('complementary', { name: 'References' })).toBeNull();
+    expect(screen.queryByRole('img', { name: /page$/ })).toBeNull();
+  });
+
+  it('shows a citation picture saved on the tool result', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
+          {
+            type: 'ai',
+            id: 'ai-artifact',
+            content: 'Answer',
+            tool_calls: [{
+              name: 'page-image',
+              artifact: {
+                citation: {
+                  _meta: { 'example.com/type': 'citation' },
+                  content: [{ type: 'image', data: 'saved-picture', mimeType: 'image/png' }],
+                },
+              },
+            }],
+          } as unknown as Message,
+        ] })} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Cited page/ }));
+    expect(screen.getByRole('img', { name: 'Cited page page' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,saved-picture',
+    );
+  });
+
+  it('moves to the next picture and zooms', () => {
+    const store = makeStore();
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the RHEL plan?' } as unknown as Message,
+          {
+            type: 'ai',
+            id: 'ai-pages',
+            content: 'Answer',
+            tool_calls: [{
+              name: 'page-image',
+              citation: {
+                _meta: { 'example.com/type': 'citation' },
+                content: [
+                  { type: 'image', data: 'page-one', mimeType: 'image/png' },
+                  { type: 'image', data: 'page-two', mimeType: 'image/png' },
+                ],
+              },
+            }],
+          } as unknown as Message,
+        ] })} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Cited page/ }));
+    expect(screen.getByRole('img', { name: 'Cited page page' })).toHaveAttribute('src', 'data:image/png;base64,page-one');
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByRole('img', { name: 'Cited page page' })).toHaveAttribute('src', 'data:image/png;base64,page-two');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByText('125%')).toBeInTheDocument();
+  });
+
+  it('titles a citation from the answer link when the chunk id is not a pdf path', () => {
+    const store = makeStore();
+    const chunkId = 'notes/strategy#2';
+    render(
+      <Provider store={store}>
+        <ChatMessagesView {...makeBaseProps({ messages: [
+          { type: 'human', id: 'q1', content: 'What is the plan?' } as unknown as Message,
+          {
+            type: 'ai',
+            id: 'ai-link',
+            content: `See [Our Product Strategy](${chunkId}).`,
+            tool_calls: [
+              {
+                name: 'search',
+                content: `Found 1 chunks for query in pipeline "docs":\n${JSON.stringify([{
+                  file_id: 'strategy',
+                  chunk_id: chunkId,
+                  chunk_text: 'Long passage about the plan',
+                  regions: [{ pageNo: 3 }],
+                }])}\n`,
+              },
+              {
+                name: 'page-image',
+                citation: {
+                  _meta: { 'example.com/type': 'citation' },
+                  content: [
+                    { type: 'text', text: `Source ${chunkId} in the notes.` },
+                    { type: 'image', data: 'strategy-picture', mimeType: 'image/png' },
+                  ],
+                },
+              },
+            ],
+          } as unknown as Message,
+        ] })} />
+      </Provider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Our Product Strategy/ }));
+    expect(screen.getByRole('img', { name: 'Our Product Strategy page' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,strategy-picture',
+    );
   });
 });
 

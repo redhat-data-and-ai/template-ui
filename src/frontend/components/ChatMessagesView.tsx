@@ -7,7 +7,7 @@ import { bindToolApprovals, useInterruptApprovals } from "../hooks/useInterruptA
 import type { ToolApproval } from "../hooks/useInterruptApprovals";
 import { InputForm } from "./InputForm";
 import { McpStatusPanel } from "./McpStatusPanel";
-import { useState, ReactNode, useMemo, useEffect, useRef, useContext, useCallback, Fragment, cloneElement, isValidElement } from "react";
+import { useState, ReactNode, useMemo, useEffect, useRef, useContext, Fragment, cloneElement, isValidElement } from "react";
 import { cn } from "../lib/utils";
 import {
   Dropdown,
@@ -35,7 +35,8 @@ import { parseMcpApp } from "../types/mcp-apps";
 import { splitMessageParts, stripClosedThinkingTags } from "../../server/message-parts";
 import { DocumentOpenContext } from "./document-open-context";
 import { DocumentChrome } from "./DocumentReferences";
-import { citationTurns, fileIdFromCitationHref, fileIdFromDocumentUrl, isInAppHref, joinSplitCitationLinks } from "../lib/document-references";
+import { turnIdsWithCitations } from "../lib/citation-mark";
+import { joinSplitCitationLinks } from "../lib/document-references";
 
 function isRunningToolCall(toolCall: { content?: unknown }): boolean {
   return toolCall.content == null;
@@ -294,35 +295,15 @@ function turnIdFor(messages: Message[], messageIndex: number): string | null {
   return 'turn-0';
 }
 
-function CitationLink({ className, children, href }: MdComponentProps) {
-  const documents = useContext(DocumentOpenContext);
-  const link = typeof href === "string" ? href : "";
-  const fileId = fileIdFromCitationHref(link);
-  const linkedDocument = fileIdFromDocumentUrl(link);
-  const opensInViewer = Boolean(fileId) && !(linkedDocument && !documents?.hasReference(fileId));
-  if (fileId && opensInViewer) {
-    return (
-      <button
-        type="button"
-        className={cn("citation-link", className)}
-        onClick={() => documents?.openDocument(fileId, link)}
-      >
-        {children}
-      </button>
-    );
-  }
-  if (isInAppHref(link, globalThis.location?.origin ?? "")) {
-    return <span className={cn("text-primary", className)}>{children}</span>;
-  }
+function MarkdownLink({ className, children, href }: MdComponentProps) {
   return (
     <a
       className={cn("text-primary underline hover:text-primary/80", className)}
-      href={link}
+      href={typeof href === "string" ? href : undefined}
       target="_blank"
       rel="noopener noreferrer"
     >
       {children}
-      <span className="sr-only"> (opens in new tab)</span>
     </a>
   );
 }
@@ -348,7 +329,7 @@ const mdComponents = {
       {children}
     </p>
   ),
-  a: CitationLink,
+  a: MarkdownLink,
   ul: ({ className, children, ...props }: MdComponentProps) => (
     <ul className={cn("list-disc pl-6 mb-3 space-y-1", className)} {...props}>
       {children}
@@ -799,21 +780,6 @@ interface AIMessageRendererProps {
 export function AIMessageRenderer({
   message, turn, approvalBindings, thinkingLive = false, questionContent, autoOpenMcpApps = false,
 }: AIMessageRendererProps) {
-  const documents = useContext(DocumentOpenContext);
-  const keepDocumentInPage = useCallback((event: React.MouseEvent) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const anchor = target.closest("a");
-    if (!(anchor instanceof HTMLAnchorElement)) return;
-    const href = anchor.getAttribute("href") ?? "";
-    const fileId = fileIdFromCitationHref(href);
-    if (fileIdFromDocumentUrl(href) && fileId && !documents?.hasReference(fileId)) return;
-    const staysInChat = fileId !== null || isInAppHref(href, globalThis.location?.origin ?? "");
-    if (!staysInChat) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (fileId) documents?.openDocument(fileId, href);
-  }, [documents]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [openedItems, setOpenedItems] = useState<Set<string>>(new Set());
   const messageKey = JSON.stringify(message);
@@ -1089,7 +1055,7 @@ export function AIMessageRenderer({
   }, [messageKey, turn, expandedItems, openedItems, approvalBindings, thinkingLive, questionContent]);
 
   return (
-    <div className="space-y-2 w-full" onClickCapture={keepDocumentInPage}>
+    <div className="space-y-2 w-full">
       {renderMessage}
     </div>
   );
@@ -1253,13 +1219,7 @@ export function ChatMessagesView({
   }, [messages, pendingInterrupts, scrollAreaRef]);
 
   const showExport = Boolean(onExportMarkdown && onExportJson && messages.length > 0);
-  const citedTurnIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const turn of citationTurns(messages)) {
-      if (turn.references.length > 0) ids.add(turn.id);
-    }
-    return ids;
-  }, [messages]);
+  const citedTurnIds = useMemo(() => turnIdsWithCitations(messages), [messages]);
 
   return (
     <DocumentChrome messages={messages}>

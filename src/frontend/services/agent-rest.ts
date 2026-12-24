@@ -132,6 +132,11 @@ function combineToolCallandResult(messages: Message[]) {
                 if (typeof recordedServer === 'string' && recordedServer.length > 0) {
                   merged.mcp_server = recordedServer;
                 }
+                const recordedCitation = (toolMsg as { additional_kwargs?: { citation?: unknown }; citation?: unknown }).additional_kwargs?.citation
+                  ?? (toolMsg as { citation?: unknown }).citation;
+                if (recordedCitation != null) {
+                  merged.citation = recordedCitation;
+                }
                 if (mcpApp) {
                   merged.mcpApp = withMcpAppArguments(
                     mcpApp,

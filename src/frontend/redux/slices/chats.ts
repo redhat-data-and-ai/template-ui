@@ -79,6 +79,7 @@ type ToolCallRecord = {
   mcpApp?: Record<string, unknown>;
   artifact?: unknown;
   mcp_server?: string;
+  citation?: unknown;
 };
 
 function deepClone<T>(obj: T): T {
@@ -167,9 +168,10 @@ const chatsSlice = createSlice({
         mcpApp?: Record<string, unknown>;
         artifact?: unknown;
         mcp_server?: string;
+        citation?: unknown;
       }>,
     ) {
-      const { chatId, toolCallId, content, status, mcpApp, artifact, mcp_server } = action.payload;
+      const { chatId, toolCallId, content, status, mcpApp, artifact, mcp_server, citation } = action.payload;
       const chat = state.chats.find((c) => c.id === chatId);
       if (!chat) {
         return;
@@ -191,6 +193,9 @@ const chatsSlice = createSlice({
           }
           if (typeof mcp_server === 'string' && mcp_server.length > 0) {
             match.mcp_server = mcp_server;
+          }
+          if (citation != null) {
+            match.citation = citation;
           }
           if (mcpApp) {
             // Fill arguments from the AI tool_call so the host can push tool-input.
